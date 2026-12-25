@@ -818,6 +818,8 @@ const TableEditor: React.FC<{
     onChange({ ...block, rows: block.rows.map((row) => row.slice(0, -1)) });
   };
 
+  const cellPadY = block.cellPaddingY ?? 6;
+
   return (
     <div
       className="space-y-2"
@@ -836,22 +838,29 @@ const TableEditor: React.FC<{
               <tr key={rIdx} className={isHeader ? 'bg-[#F1F5F9]' : 'bg-white'}>
                 {row.map((cell, cIdx) => {
                   const CellTag = isHeader ? 'th' : 'td';
+                  const rowPadY = isHeader ? Math.min(cellPadY, 10) : cellPadY;
                   return (
                     <CellTag
                       key={cIdx}
-                      className={`border border-slate-400 p-0 text-left ${isHeader ? 'font-semibold' : ''}`}
+                      className={`border border-slate-400 p-0 text-left align-top ${isHeader ? 'font-semibold' : ''}`}
                     >
                       {editable ? (
                         <input
                           type="text"
                           value={cell}
                           onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
-                          className={`w-full bg-transparent px-2.5 py-1.5 text-[1em] focus:bg-[#EFF6FF] focus:outline-none ${
+                          style={{ paddingTop: `${rowPadY}px`, paddingBottom: `${rowPadY}px` }}
+                          className={`w-full bg-transparent px-2.5 text-[1em] focus:bg-[#EFF6FF] focus:outline-none ${
                             isHeader ? 'font-semibold text-[#18202C]' : 'text-[#18202C]'
                           }`}
                         />
                       ) : (
-                        <div className="min-h-[28px] px-2.5 py-1.5">{cell}</div>
+                        <div
+                          style={{ paddingTop: `${rowPadY}px`, paddingBottom: `${rowPadY}px` }}
+                          className="min-h-[28px] px-2.5"
+                        >
+                          {cell}
+                        </div>
                       )}
                     </CellTag>
                   );
@@ -1000,7 +1009,7 @@ const ImageEditor: React.FC<{
               type="button"
               onClick={() => onChange({ ...block, size: sz })}
               className={`rounded px-1.5 py-0.5 tabular-nums ${
-                block.size === sz
+                Math.round(block.size) === sz
                   ? 'bg-[#1D4E89] text-white'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
@@ -1008,6 +1017,9 @@ const ImageEditor: React.FC<{
               {sz}%
             </button>
           ))}
+          <span className="px-1 text-[10px] text-slate-400 tabular-nums">
+            ({Math.round(block.size)}%)
+          </span>
           <span className="mx-1 h-3 w-px bg-slate-200" />
           {(
             [

@@ -6,15 +6,36 @@ export type WritingStyle = 'lines' | 'grid' | 'blank';
 
 export type ImageAlignment = 'left' | 'center' | 'right';
 
-export type ImageSize = 25 | 50 | 75 | 100;
+export type ImageSize = number;
 
 export type WorksheetFont = 'sans' | 'serif' | 'primary';
 
 export type WorksheetViewMode = 'student' | 'solution';
 
+export interface PageMargins {
+  /** Wechselnder Bundsteg: ungerade Seite links groß, gerade Seite rechts groß */
+  mirrorMargins: boolean;
+  topMm: number;
+  bottomMm: number;
+  /** Großer Innen-/Lochrand (bei mirrorMargins wechselnd links/rechts) */
+  innerMm: number;
+  /** Schmaler Außenrand */
+  outerMm: number;
+}
+
+export const DEFAULT_PAGE_MARGINS: PageMargins = {
+  mirrorMargins: false,
+  topMm: 14,
+  bottomMm: 14,
+  innerMm: 16,
+  outerMm: 16,
+};
+
 export interface BaseBlock {
   id: string;
   width?: BlockWidth;
+  /** Optional drag-resized minimum height in pixels */
+  minHeightPx?: number;
 }
 
 export interface HeadingBlock extends BaseBlock {
@@ -81,6 +102,8 @@ export interface TableBlock extends BaseBlock {
   type: 'table';
   hasHeaderRow: boolean;
   rows: string[][];
+  /** Vertical padding inside each table cell in px (drag-resizable) */
+  cellPaddingY?: number;
 }
 
 export interface ImageBlock extends BaseBlock {
@@ -128,5 +151,7 @@ export interface WorksheetDocument {
   headerStyle: HeaderStyle;
   font?: WorksheetFont;
   fontSize?: number;
+  pageMargins?: PageMargins;
+  folderId?: string | null;
   blocks: WorksheetBlock[];
 }

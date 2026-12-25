@@ -4,6 +4,7 @@ import type {
   AppSettings,
   ChatMessage,
   ChatSession,
+  FolderItem,
   ImageAttachment,
   OllamaModel,
   SourceAttachment,
@@ -13,10 +14,12 @@ import {
   DEFAULT_SETTINGS,
   loadActiveChatId,
   loadChats,
+  loadFolders,
   loadSettings,
   loadWorksheets,
   saveActiveChatId,
   saveChats,
+  saveFolders,
   saveSettings,
   saveWorksheets,
 } from './services/storage';
@@ -34,7 +37,18 @@ import { Sidebar } from './components/chat/Sidebar';
 import { ChatView } from './components/chat/ChatView';
 import { WorksheetStudio } from './components/worksheet/WorksheetStudio';
 import { createEmptyWorksheet, getBlockTypeLabel } from './components/worksheet/defaultBlocks';
-import { SettingsModal } from './components/settings/SettingsModal';
+import {
+  checkFolderHasBackup,
+  clearDirectoryHandle,
+  loadDirectoryHandle,
+  loadFromLocalFolder,
+  pickLocalFolder,
+  requestPersistentStorage,
+  syncAllToLocalFolder,
+  verifyFolderPermission,
+  type DirectoryHandleLike,
+} from './services/localFolderSync';
+import { SettingsModal, type DiskSyncUiState } from './components/settings/SettingsModal';
 
 function createNewChatSession(model?: string): ChatSession {
   const now = new Date().toISOString();
@@ -54,6 +68,7 @@ export const App: React.FC = () => {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [worksheets, setWorksheets] = useState<WorksheetDocument[]>([]);
   const [activeWorksheetId, setActiveWorksheetId] = useState<string | null>(null);
+  const [folders, setFolders] = useState<FolderItem[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
 
   const [models, setModels] = useState<OllamaModel[]>([]);
@@ -68,23 +83,39 @@ export const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<WorksheetViewMode>('student');
   const [isStreaming, setIsStreaming] = useState(false);
   const [reviseBlock, setReviseBlock] = useState<WorksheetBlock | null>(null);
+  const [diskSync, setDiskSync] = useState<DiskSyncUiState>({
+    folderName: null,
+    permission: 'none',
+    lastSavedAt: null,
+    isSaving: false,
+    error: null,
+    isPersistentStorage: false,
+  });
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const folderHandleRef = useRef<DirectoryHandleLike | null>(null);
+  const syncInFlightRef = useRef(false);
+  const syncQueuedRef = useRef(false);
+  const latestPayloadRef = useRef({ chats, worksheets, folders, settings });
+  latestPayloadRef.current = { chats, worksheets, folders, settings };
 
   // Hydrate all state from IndexedDB on startup
   useEffect(() => {
     let active = true;
     (async () => {
-      const [loadedChats, loadedWorksheets, loadedSettings, loadedActiveChatId] = await Promise.all([
-        loadChats(),
-        loadWorksheets(),
-        loadSettings(),
-        loadActiveChatId(),
-      ]);
+      const [loadedChats, loadedWorksheets, loadedFolders, loadedSettings, loadedActiveChatId] =
+        await Promise.all([
+          loadChats(),
+          loadWorksheets(),
+          loadFolders(),
+          loadSettings(),
+          loadActiveChatId(),
+        ]);
       if (!active) return;
 
       setSettings(loadedSettings);
       setWorksheets(loadedWorksheets);
+      setFolders(loadedFolders);
 
       if (loadedChats.length > 0) {
         setChats(loadedChats);
@@ -102,6 +133,31 @@ export const App: React.FC = () => {
         setSelectedModel(loadedSettings.defaultModel);
       }
       setHydrated(true);
+
+      // Request persistent browser storage & restore previously chosen disk folder handle
+      const [isPersisted, savedHandle] = await Promise.all([
+        requestPersistentStorage(),
+        loadDirectoryHandle(),
+      ]);
+      if (!active) return;
+
+      if (savedHandle) {
+        folderHandleRef.current = savedHandle;
+        const perm = await verifyFolderPermission(savedHandle, false);
+        if (!active) return;
+        setDiskSync((prev) => ({
+          ...prev,
+          isPersistentStorage: isPersisted,
+          folderName: savedHandle.name,
+          permission: perm,
+          error: null,
+        }));
+      } else {
+        setDiskSync((prev) => ({
+          ...prev,
+          isPersistentStorage: isPersisted,
+        }));
+      }
     })();
     return () => {
       active = false;
@@ -121,6 +177,11 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!hydrated) return;
+    void saveFolders(folders);
+  }, [folders, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
     void saveSettings(settings);
   }, [settings, hydrated]);
 
@@ -128,6 +189,203 @@ export const App: React.FC = () => {
     if (!hydrated) return;
     void saveActiveChatId(activeChatId);
   }, [activeChatId, hydrated]);
+
+  // Synchronize all data to the user-selected local disk folder
+  const runDiskSync = useCallback(async (handleOverride?: DirectoryHandleLike | null) => {
+    const handle = handleOverride ?? folderHandleRef.current;
+    if (!handle) return;
+
+    if (syncInFlightRef.current) {
+      syncQueuedRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    setDiskSync((prev) => ({ ...prev, isSaving: true, error: null }));
+
+    try {
+      const { chats: c, worksheets: w, folders: f, settings: s } = latestPayloadRef.current;
+      const result = await syncAllToLocalFolder(handle, {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        chats: c,
+        worksheets: w,
+        folders: f,
+        settings: s,
+      });
+      setDiskSync((prev) => ({
+        ...prev,
+        folderName: handle.name,
+        permission: 'granted',
+        lastSavedAt: result.savedAt,
+        isSaving: false,
+        error: null,
+      }));
+    } catch (err) {
+      setDiskSync((prev) => ({
+        ...prev,
+        isSaving: false,
+        error:
+          err instanceof Error
+            ? `Speichern fehlgeschlagen: ${err.message}`
+            : 'Speichern im lokalen Ordner fehlgeschlagen.',
+      }));
+    } finally {
+      syncInFlightRef.current = false;
+      if (syncQueuedRef.current && folderHandleRef.current) {
+        syncQueuedRef.current = false;
+        void runDiskSync(folderHandleRef.current);
+      }
+    }
+  }, []);
+
+  // Debounced automatic disk backup on every data change
+  useEffect(() => {
+    if (!hydrated || !folderHandleRef.current || diskSync.permission !== 'granted') return;
+    const timer = window.setTimeout(() => {
+      void runDiskSync();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, chats, worksheets, folders, settings, diskSync.permission, runDiskSync]);
+
+  const applyRestoredPayload = useCallback(
+    (payload: NonNullable<Awaited<ReturnType<typeof loadFromLocalFolder>>>) => {
+      const nextChats =
+        payload.chats.length > 0 ? payload.chats : [createNewChatSession(selectedModel)];
+      setChats(nextChats);
+      setActiveChatId(nextChats[0].id);
+      setWorksheets(payload.worksheets);
+      setFolders(payload.folders);
+      if (payload.settings) {
+        setSettings((prev) => ({ ...prev, ...payload.settings }));
+      }
+      setActiveWorksheetId(null);
+      setIsStudioOpen(false);
+      setReviseBlock(null);
+    },
+    [selectedModel]
+  );
+
+  const handlePickDiskFolder = useCallback(async () => {
+    try {
+      const handle = await pickLocalFolder();
+      if (!handle) return;
+
+      folderHandleRef.current = handle;
+      setDiskSync((prev) => ({
+        ...prev,
+        folderName: handle.name,
+        permission: 'granted',
+        error: null,
+      }));
+
+      const hasBackup = await checkFolderHasBackup(handle);
+      const workspaceEmpty =
+        worksheets.length === 0 && chats.length <= 1 && (chats[0]?.messages.length ?? 0) === 0;
+
+      if (hasBackup && workspaceEmpty) {
+        const restored = await loadFromLocalFolder(handle);
+        if (restored) {
+          applyRestoredPayload(restored);
+          setDiskSync((prev) => ({
+            ...prev,
+            folderName: handle.name,
+            permission: 'granted',
+            lastSavedAt: restored.exportedAt,
+            error: null,
+          }));
+          return;
+        }
+      }
+
+      await runDiskSync(handle);
+    } catch (err) {
+      setDiskSync((prev) => ({
+        ...prev,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Ordner konnte nicht ausgewählt werden.',
+      }));
+    }
+  }, [applyRestoredPayload, chats, runDiskSync, worksheets.length]);
+
+  const handleReconnectDiskFolder = useCallback(async () => {
+    const handle = folderHandleRef.current;
+    if (!handle) return;
+    const perm = await verifyFolderPermission(handle, true);
+    setDiskSync((prev) => ({
+      ...prev,
+      permission: perm,
+      error:
+        perm === 'granted'
+          ? null
+          : 'Ordnerzugriff wurde nicht erteilt. Bitte wähle den Ordner erneut aus.',
+    }));
+    if (perm === 'granted') {
+      await runDiskSync(handle);
+    }
+  }, [runDiskSync]);
+
+  const handleSyncNowToDisk = useCallback(async () => {
+    const handle = folderHandleRef.current;
+    if (!handle) return;
+    const perm = await verifyFolderPermission(handle, true);
+    if (perm !== 'granted') {
+      setDiskSync((prev) => ({
+        ...prev,
+        permission: perm,
+        error: 'Bitte erteile zuerst Schreibzugriff auf den ausgewählten Ordner.',
+      }));
+      return;
+    }
+    await runDiskSync(handle);
+  }, [runDiskSync]);
+
+  const handleRestoreFromDisk = useCallback(async () => {
+    const handle = folderHandleRef.current;
+    if (!handle) return;
+    const perm = await verifyFolderPermission(handle, true);
+    if (perm !== 'granted') {
+      setDiskSync((prev) => ({
+        ...prev,
+        permission: perm,
+        error: 'Kein Lesezugriff auf den Ordner. Bitte Zugriff reaktivieren.',
+      }));
+      return;
+    }
+
+    const restored = await loadFromLocalFolder(handle);
+    if (!restored) {
+      setDiskSync((prev) => ({
+        ...prev,
+        error: 'In diesem Ordner wurde keine „lernstudio-backup.json“ gefunden.',
+      }));
+      return;
+    }
+
+    applyRestoredPayload(restored);
+    setDiskSync((prev) => ({
+      ...prev,
+      permission: 'granted',
+      lastSavedAt: restored.exportedAt,
+      error: null,
+    }));
+  }, [applyRestoredPayload]);
+
+  const handleDisconnectDiskFolder = useCallback(async () => {
+    await clearDirectoryHandle();
+    folderHandleRef.current = null;
+    syncQueuedRef.current = false;
+    setDiskSync((prev) => ({
+      ...prev,
+      folderName: null,
+      permission: 'none',
+      lastSavedAt: null,
+      isSaving: false,
+      error: null,
+    }));
+  }, []);
 
   // Load Ollama models
   const refreshModels = useCallback(async (overrideSettings?: AppSettings) => {
@@ -584,9 +842,38 @@ export const App: React.FC = () => {
     setChats([fresh]);
     setActiveChatId(fresh.id);
     setWorksheets([]);
+    setFolders([]);
     setActiveWorksheetId(null);
     setIsStudioOpen(false);
     setReviseBlock(null);
+  };
+
+  const handleCreateFolder = (name: string, scope: 'chats' | 'worksheets') => {
+    const folder: FolderItem = {
+      id: generateId('fld'),
+      name,
+      scope,
+      createdAt: new Date().toISOString(),
+    };
+    setFolders((prev) => [...prev, folder]);
+  };
+
+  const handleRenameFolder = (id: string, name: string) => {
+    setFolders((prev) => prev.map((f) => (f.id === id ? { ...f, name } : f)));
+  };
+
+  const handleDeleteFolder = (id: string) => {
+    setFolders((prev) => prev.filter((f) => f.id !== id));
+    setChats((prev) => prev.map((c) => (c.folderId === id ? { ...c, folderId: null } : c)));
+    setWorksheets((prev) => prev.map((w) => (w.folderId === id ? { ...w, folderId: null } : w)));
+  };
+
+  const handleMoveChatToFolder = (chatId: string, folderId: string | null) => {
+    setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, folderId } : c)));
+  };
+
+  const handleMoveWorksheetToFolder = (worksheetId: string, folderId: string | null) => {
+    setWorksheets((prev) => prev.map((w) => (w.id === worksheetId ? { ...w, folderId } : w)));
   };
 
   const handleToggleStudio = () => {
@@ -620,6 +907,7 @@ export const App: React.FC = () => {
         activeChatId={activeChatId}
         worksheets={worksheets}
         activeWorksheetId={activeWorksheetId}
+        folders={folders}
         models={models}
         selectedModel={selectedModel}
         modelsLoading={modelsLoading}
@@ -629,9 +917,14 @@ export const App: React.FC = () => {
         onNewChat={handleNewChat}
         onSelectChat={handleSelectChat}
         onDeleteChat={handleDeleteChat}
+        onMoveChatToFolder={handleMoveChatToFolder}
         onNewWorksheet={handleNewWorksheet}
         onSelectWorksheet={handleSelectWorksheet}
         onDeleteWorksheet={handleDeleteWorksheet}
+        onMoveWorksheetToFolder={handleMoveWorksheetToFolder}
+        onCreateFolder={handleCreateFolder}
+        onRenameFolder={handleRenameFolder}
+        onDeleteFolder={handleDeleteFolder}
         onSelectModel={(model) => {
           setSelectedModel(model);
           setSettings((prev) => ({ ...prev, defaultModel: model }));
@@ -643,6 +936,8 @@ export const App: React.FC = () => {
         }}
         onRefreshModels={() => void refreshModels()}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        diskSync={diskSync}
+        onReconnectDiskFolder={() => void handleReconnectDiskFolder()}
       />
 
       <main className="flex h-full min-w-0 flex-1 overflow-hidden">
@@ -711,6 +1006,7 @@ export const App: React.FC = () => {
       <SettingsModal
         isOpen={isSettingsOpen}
         settings={settings}
+        diskSync={diskSync}
         onSave={(next) => {
           setSettings(next);
           void refreshModels(next);
@@ -724,6 +1020,11 @@ export const App: React.FC = () => {
             setSelectedModel(list[0].name);
           }
         }}
+        onPickDiskFolder={handlePickDiskFolder}
+        onReconnectDiskFolder={handleReconnectDiskFolder}
+        onSyncNowToDisk={handleSyncNowToDisk}
+        onRestoreFromDisk={handleRestoreFromDisk}
+        onDisconnectDiskFolder={handleDisconnectDiskFolder}
       />
     </div>
   );

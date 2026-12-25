@@ -3,31 +3,58 @@ import {
   AlertTriangle,
   CheckCircle2,
   Database,
+  FolderCheck,
+  FolderOpen,
+  HardDrive,
   RefreshCw,
   ShieldCheck,
   Trash2,
+  Unlink,
   X,
 } from 'lucide-react';
 import type { AppSettings, OllamaModel } from '../../types/chat';
 import { fetchOllamaModels, isLocalUrl } from '../../services/ollamaClient';
 import { getEstimatedStorageUsage } from '../../services/storage';
+import { isFileSystemAccessSupported } from '../../services/localFolderSync';
+import { formatTimeDe } from '../../utils/id';
+
+export interface DiskSyncUiState {
+  folderName: string | null;
+  permission: 'granted' | 'prompt' | 'denied' | 'none';
+  lastSavedAt: string | null;
+  isSaving: boolean;
+  error: string | null;
+  isPersistentStorage: boolean;
+}
 
 interface SettingsModalProps {
   isOpen: boolean;
   settings: AppSettings;
+  diskSync: DiskSyncUiState;
   onSave: (next: AppSettings) => void;
   onClose: () => void;
   onClearAllData: () => void;
   onModelsUpdated: (models: OllamaModel[]) => void;
+  onPickDiskFolder: () => Promise<void>;
+  onReconnectDiskFolder: () => Promise<void>;
+  onSyncNowToDisk: () => Promise<void>;
+  onRestoreFromDisk: () => Promise<void>;
+  onDisconnectDiskFolder: () => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   settings,
+  diskSync,
   onSave,
   onClose,
   onClearAllData,
   onModelsUpdated,
+  onPickDiskFolder,
+  onReconnectDiskFolder,
+  onSyncNowToDisk,
+  onRestoreFromDisk,
+  onDisconnectDiskFolder,
 }) => {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [testState, setTestState] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
@@ -247,12 +274,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Local Storage info */}
-          <div className="space-y-2.5 border-t border-[#E2E6EC] pt-4">
-            <div className="flex items-center justify-between">
+          {/* Local Storage & Automatic Disk Sync */}
+          <div className="space-y-3 border-t border-[#E2E6EC] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <Database className="h-3.5 w-3.5" />
-                <span>Lokaler Speicher (IndexedDB)</span>
+                <span>Lokaler Speicher</span>
               </h3>
               {storageInfo && (
                 <span className="text-xs text-slate-600 tabular-nums">
@@ -261,9 +288,132 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
 
+            {/* Automatic local hard-drive folder sync */}
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4E89]" />
+                  <div>
+                    <div className="font-semibold text-[#18202C]">
+                      Automatisch als echte Dateien auf der Festplatte speichern
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
+                      Wähle einmal einen Ordner auf deinem PC (z. B. <code className="font-mono">Dokumente/LernStudio</code>). Alle Chats, Ordner und Arbeitsblätter werden automatisch als <code className="font-mono">.json</code>-Dateien gesichert und überleben selbst gelöschte Browserdaten.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {!isFileSystemAccessSupported() ? (
+                <div className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                  <span>
+                    Dieser Browser unterstützt kein direktes Schreiben in lokale Ordner (File System Access API). Bitte nutze Chrome, Edge, Brave oder Opera für die automatische Festplatten-Synchronisation.
+                  </span>
+                </div>
+              ) : diskSync.folderName ? (
+                <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 font-semibold text-[#18202C]">
+                      <FolderCheck className={`h-4 w-4 ${diskSync.permission === 'granted' ? 'text-[#0F766E]' : 'text-amber-600'}`} />
+                      <span>Ordner: {diskSync.folderName}</span>
+                    </span>
+                    <span className="text-[11px] text-slate-500 tabular-nums">
+                      {diskSync.isSaving
+                        ? 'Speichere...'
+                        : diskSync.permission === 'granted'
+                        ? diskSync.lastSavedAt
+                          ? `Zuletzt gesichert: ${formatTimeDe(diskSync.lastSavedAt)}`
+                          : 'Aktiv'
+                        : 'Zugriff pausiert (bitte reaktivieren)'}
+                    </span>
+                  </div>
+
+                  {diskSync.error && (
+                    <div className="text-[11px] text-red-700">{diskSync.error}</div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {diskSync.permission !== 'granted' ? (
+                      <button
+                        type="button"
+                        onClick={() => void onReconnectDiskFolder()}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#1D4E89] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#163D6B]"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        <span>Zugriff reaktivieren</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void onSyncNowToDisk()}
+                        disabled={diskSync.isSaving}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-[#18202C] hover:border-[#1D4E89] hover:text-[#1D4E89] disabled:opacity-60"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${diskSync.isSaving ? 'animate-spin' : ''}`} />
+                        <span>Jetzt sichern</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void onRestoreFromDisk()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-[#0F766E] hover:text-[#0F766E]"
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      <span>Aus Ordner laden</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void onPickDiskFolder()}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      Ordner ändern
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void onDisconnectDiskFolder()}
+                      className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Unlink className="h-3 w-3" />
+                      <span>Trennen</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void onPickDiskFolder()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4E89] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163D6B]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>Speicherordner auf Festplatte wählen</span>
+                  </button>
+                  {diskSync.error && (
+                    <span className="text-[11px] text-red-700">{diskSync.error}</span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                <ShieldCheck className={`h-3.5 w-3.5 shrink-0 ${diskSync.isPersistentStorage ? 'text-[#0F766E]' : 'text-slate-400'}`} />
+                <span>
+                  Browser-Speicher (IndexedDB):{' '}
+                  <strong>
+                    {diskSync.isPersistentStorage
+                      ? 'Dauerhaft geschützt (kein automatisches Löschen)'
+                      : 'Standard'}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
             {confirmReset ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
-                <span>Wirklich alle lokalen Chats und Arbeitsblätter unwiderruflich löschen?</span>
+                <span>Wirklich alle lokalen Chats und Arbeitsblätter im Browser löschen?</span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -292,7 +442,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Alle lokalen Daten löschen</span>
+                <span>Browser-Speicher zurücksetzen</span>
               </button>
             )}
           </div>

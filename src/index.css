@@ -151,10 +151,10 @@ body,
   margin: 0.5rem 0;
 }
 
-/* Dedicated A4 print stylesheet */
+/* Dedicated A4 print stylesheet — per-sheet padding handles normal & mirrored (duplex) margins 1:1 */
 @page {
   size: A4 portrait;
-  margin: 14mm 16mm;
+  margin: 0;
 }
 
 @media print {
@@ -177,7 +177,7 @@ body,
   .print-only-container {
     display: block !important;
     position: static !important;
-    width: 100% !important;
+    width: 210mm !important;
     max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
@@ -188,24 +188,26 @@ body,
   }
 
   .print-sheet {
-    width: 100% !important;
-    min-height: auto !important;
-    padding: 0 !important;
+    box-sizing: border-box !important;
+    width: 210mm !important;
+    min-height: 296mm !important;
     margin: 0 !important;
     border: none !important;
     box-shadow: none !important;
     transform: none !important;
     background: #ffffff !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .print-sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
 
   .worksheet-block {
     break-inside: avoid;
     page-break-inside: avoid;
-  }
-
-  .worksheet-page-break {
-    break-before: page;
-    page-break-before: always;
   }
 
   .print-margin-guide {

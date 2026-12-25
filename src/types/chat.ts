@@ -32,6 +32,13 @@ export interface ChatMessage {
   isError?: boolean;
 }
 
+export interface FolderItem {
+  id: string;
+  name: string;
+  scope: 'chats' | 'worksheets';
+  createdAt: string;
+}
+
 export interface ChatSession {
   id: string;
   title: string;
@@ -40,6 +47,7 @@ export interface ChatSession {
   messages: ChatMessage[];
   activeWorksheetId?: string;
   model?: string;
+  folderId?: string | null;
 }
 
 export interface OllamaModelDetails {

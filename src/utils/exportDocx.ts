@@ -4,6 +4,7 @@ import {
   Document,
   HeadingLevel,
   ImageRun,
+  MultiplePagesType,
   Packer,
   PageBreak,
   Paragraph,
@@ -706,8 +707,10 @@ function buildTable(block: TableBlock, font: string, baseSize: number): (Paragra
     right: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
   };
 
+  const dataPadTwips = Math.round((block.cellPaddingY ?? 6) * 14);
   const rows = block.rows.map((row, rowIdx) => {
     const isHeader = block.hasHeaderRow && rowIdx === 0;
+    const vMargin = isHeader ? Math.min(dataPadTwips, 120) : dataPadTwips;
     return new TableRow({
       tableHeader: isHeader,
       cantSplit: true,
@@ -716,7 +719,7 @@ function buildTable(block: TableBlock, font: string, baseSize: number): (Paragra
           new TableCell({
             shading: isHeader ? { fill: 'F1F5F9', type: ShadingType.CLEAR, color: 'auto' } : undefined,
             borders: cellBorder,
-            margins: { top: 80, bottom: 80, left: 110, right: 110 },
+            margins: { top: vMargin, bottom: vMargin, left: 110, right: 110 },
             children: [
               new Paragraph({
                 children: [
@@ -968,16 +971,31 @@ export async function exportWorksheetToDocx(
     children.push(...blockElements);
   }
 
+  const pm = worksheet.pageMargins ?? {
+    mirrorMargins: false,
+    topMm: 14,
+    bottomMm: 14,
+    innerMm: 16,
+    outerMm: 16,
+  };
+  const mmToTwip = (mm: number) => Math.round(mm * 56.6929);
+
   const docxDocument = new Document({
     creator: 'LernStudio Lokal',
     title: worksheet.title || 'Arbeitsblatt',
     description: `${worksheet.subject} ${worksheet.gradeLevel}`.trim(),
+    multiplePages: pm.mirrorMargins ? { type: MultiplePagesType.MIRROR_MARGINS } : undefined,
     sections: [
       {
         properties: {
           page: {
             size: { width: 11906, height: 16838 }, // A4 in twips
-            margin: { top: 800, bottom: 800, left: 900, right: 900 },
+            margin: {
+              top: mmToTwip(pm.topMm),
+              bottom: mmToTwip(pm.bottomMm),
+              left: mmToTwip(pm.innerMm),
+              right: mmToTwip(pm.outerMm),
+            },
           },
         },
         children,

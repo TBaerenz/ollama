@@ -1,10 +1,11 @@
 import { get, set } from 'idb-keyval';
-import type { AppSettings, ChatSession } from '../types/chat';
+import type { AppSettings, ChatSession, FolderItem } from '../types/chat';
 import type { WorksheetDocument } from '../types/worksheet';
 
 const KEYS = {
   CHATS: 'lernstudio_chats_v1',
   WORKSHEETS: 'lernstudio_worksheets_v1',
+  FOLDERS: 'lernstudio_folders_v1',
   SETTINGS: 'lernstudio_settings_v1',
   ACTIVE_CHAT_ID: 'lernstudio_active_chat_id_v1',
 } as const;
@@ -90,9 +91,35 @@ export async function saveActiveChatId(id: string | null): Promise<void> {
   }
 }
 
+export async function loadFolders(): Promise<FolderItem[]> {
+  try {
+    const data = await get<FolderItem[]>(KEYS.FOLDERS);
+    return Array.isArray(data) ? data : [];
+  } catch (err) {
+    console.error('Fehler beim Laden der Ordner aus IndexedDB:', err);
+    return [];
+  }
+}
+
+export async function saveFolders(folders: FolderItem[]): Promise<void> {
+  try {
+    await set(KEYS.FOLDERS, folders);
+  } catch (err) {
+    console.error('Fehler beim Speichern der Ordner in IndexedDB:', err);
+  }
+}
+
 export async function getEstimatedStorageUsage(): Promise<{ usedMB: string; countChats: number; countWorksheets: number }> {
-  const [chats, worksheets] = await Promise.all([loadChats(), loadWorksheets()]);
-  const jsonBytes = new Blob([JSON.stringify(chats), JSON.stringify(worksheets)]).size;
+  const [chats, worksheets, folders] = await Promise.all([
+    loadChats(),
+    loadWorksheets(),
+    loadFolders(),
+  ]);
+  const jsonBytes = new Blob([
+    JSON.stringify(chats),
+    JSON.stringify(worksheets),
+    JSON.stringify(folders),
+  ]).size;
   return {
     usedMB: (jsonBytes / (1024 * 1024)).toFixed(2),
     countChats: chats.length,
