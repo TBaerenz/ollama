@@ -1,0 +1,65 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Alle 3 Tage (verhindert zuverlässig das 7-Tage-Pausieren im Supabase Free Tier)
+    - cron: '0 6 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Auth & PostgreSQL (ollama_chats)
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_ANON_KEY}" ]; then
+            echo "::warning::VITE_SUPABASE_URL oder VITE_SUPABASE_ANON_KEY fehlen in den GitHub Repository Secrets. Keep-Alive übersprungen."
+            exit 0
+          fi
+
+          BASE_URL="${SUPABASE_URL%/}"
+
+          AUTH_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            "${BASE_URL}/auth/v1/health")
+          echo "Supabase Auth Health Status: ${AUTH_STATUS}"
+
+          REST_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            "${BASE_URL}/rest/v1/")
+          echo "Supabase REST Status: ${REST_STATUS}"
+
+          DB_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            "${BASE_URL}/rest/v1/ollama_chats?select=id&limit=1")
+          echo "Supabase DB Ping Status (ollama_chats): ${DB_STATUS}"
+
+          if [ "${AUTH_STATUS}" -lt 200 ] || [ "${AUTH_STATUS}" -ge 300 ]; then
+            echo "::error::Supabase Auth-Healthcheck fehlgeschlagen (HTTP ${AUTH_STATUS})."
+            exit 1
+          fi
+
+          if [ "${REST_STATUS}" -lt 200 ] || [ "${REST_STATUS}" -ge 300 ]; then
+            echo "::error::Supabase REST-Ping fehlgeschlagen (HTTP ${REST_STATUS})."
+            exit 1
+          fi
+
+          # 200/401/403 bedeuten, dass Postgres erreichbar ist und RLS/GRANTs greifen
+          case "${DB_STATUS}" in
+            200|401|403)
+              echo "Supabase Keep-Alive erfolgreich."
+              ;;
+            *)
+              echo "::error::Supabase Datenbank-Ping fehlgeschlagen (HTTP ${DB_STATUS})."
+              exit 1
+              ;;
+          esac

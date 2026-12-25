@@ -1,28 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   Cloud,
   CloudDownload,
   CloudUpload,
-  Copy,
-  KeyRound,
   LogIn,
   LogOut,
   Plus,
   RefreshCw,
   ShieldCheck,
   Trash2,
-  Unlink,
   Users,
   X,
 } from 'lucide-react';
 import {
   INITIAL_ALLOWED_EMAILS,
-  SUPABASE_SETUP_SQL,
   formatBytesCompact,
-  getOAuthRedirectUrl,
   type AllowedEmailEntry,
   type CloudSummary,
   type SupabasePublicConfig,
@@ -44,13 +38,11 @@ export interface CloudUiState {
 
 interface CloudSyncModalProps {
   isOpen: boolean;
-  initialTab?: 'sync' | 'allowlist' | 'setup';
+  initialTab?: 'sync' | 'allowlist';
   cloud: CloudUiState;
   promptOnStartup: boolean;
   onTogglePromptOnStartup: (enabled: boolean) => void;
   onClose: () => void;
-  onSaveConfig: (url: string, anonKey: string) => Promise<void>;
-  onDisconnectConfig: () => Promise<void>;
   onSignInGoogle: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onSyncPullChatsOnly: () => Promise<void>;
@@ -61,7 +53,7 @@ interface CloudSyncModalProps {
   onRemoveAllowedEmail: (email: string) => Promise<void>;
 }
 
-type ModalTab = 'sync' | 'allowlist' | 'setup';
+type ModalTab = 'sync' | 'allowlist';
 
 export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   isOpen,
@@ -70,8 +62,6 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   promptOnStartup,
   onTogglePromptOnStartup,
   onClose,
-  onSaveConfig,
-  onDisconnectConfig,
   onSignInGoogle,
   onSignOut,
   onSyncPullChatsOnly,
@@ -81,66 +71,19 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   onAddAllowedEmail,
   onRemoveAllowedEmail,
 }) => {
-  const [tab, setTab] = useState<ModalTab>(initialTab ?? (cloud.configured ? 'sync' : 'setup'));
-  const [urlDraft, setUrlDraft] = useState('');
-  const [keyDraft, setKeyDraft] = useState('');
-  const [configFeedback, setConfigFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [tab, setTab] = useState<ModalTab>(initialTab ?? 'sync');
   const [newEmail, setNewEmail] = useState('');
   const [newNote, setNewNote] = useState('');
   const [allowError, setAllowError] = useState<string | null>(null);
-  const [sqlCopied, setSqlCopied] = useState(false);
-  const [redirectCopied, setRedirectCopied] = useState(false);
-
-  const redirectUrl = getOAuthRedirectUrl();
 
   useEffect(() => {
     if (isOpen) {
-      setTab(initialTab ?? (cloud.configured ? 'sync' : 'setup'));
-      setUrlDraft(cloud.config?.url ?? '');
-      setKeyDraft(cloud.config?.anonKey ?? '');
-      setConfigFeedback(null);
+      setTab(initialTab ?? 'sync');
       setAllowError(null);
     }
-  }, [isOpen, initialTab, cloud.configured, cloud.config]);
+  }, [isOpen, initialTab]);
 
   if (!isOpen) return null;
-
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(SUPABASE_SETUP_SQL);
-      setSqlCopied(true);
-      window.setTimeout(() => setSqlCopied(false), 1800);
-    } catch {
-      // clipboard blocked
-    }
-  };
-
-  const handleCopyRedirect = async () => {
-    try {
-      await navigator.clipboard.writeText(redirectUrl);
-      setRedirectCopied(true);
-      window.setTimeout(() => setRedirectCopied(false), 1800);
-    } catch {
-      // clipboard blocked
-    }
-  };
-
-  const handleSaveConfigSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setConfigFeedback(null);
-    try {
-      await onSaveConfig(urlDraft, keyDraft);
-      setConfigFeedback({
-        type: 'ok',
-        text: 'Supabase-Verbindung gespeichert. Melde dich jetzt im Tab „Sync & Login“ mit Google an.',
-      });
-    } catch (err) {
-      setConfigFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Verbindung konnte nicht gespeichert werden.',
-      });
-    }
-  };
 
   const handleAddEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,7 +136,6 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             [
               ['sync', 'Sync & Login', Cloud],
               ['allowlist', 'Zugriffsliste', Users],
-              ['setup', 'Einrichtung & SQL', KeyRound],
             ] as [ModalTab, string, typeof Cloud][]
           ).map(([id, label, Icon]) => (
             <button
@@ -218,25 +160,16 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
           {tab === 'sync' && (
             <>
               {!cloud.configured ? (
-                <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+                <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
                   <div className="flex items-center gap-2 font-bold">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
-                    <span>Supabase ist noch nicht verbunden</span>
+                    <span>Supabase ist noch nicht konfiguriert</span>
                   </div>
                   <p className="leading-relaxed">
-                    Hinterlege zuerst deine Supabase Projekt-URL und den öffentlichen Anon-Key im
-                    Tab <strong>„Einrichtung & SQL“</strong> (oder als GitHub Secret{' '}
-                    <code className="font-mono">VITE_SUPABASE_URL</code> /{' '}
-                    <code className="font-mono">VITE_SUPABASE_ANON_KEY</code>).
+                    Bitte hinterlege <code className="font-mono">VITE_SUPABASE_URL</code> und{' '}
+                    <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> als GitHub Repository
+                    Secrets (oder lokal in deiner <code className="font-mono">.env</code>-Datei).
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setTab('setup')}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4E89] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163D6B]"
-                  >
-                    <KeyRound className="h-3.5 w-3.5" />
-                    <span>Jetzt einrichten</span>
-                  </button>
                 </div>
               ) : !cloud.userEmail ? (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-5 text-center">
@@ -248,7 +181,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                     <p className="mt-1 text-xs leading-relaxed text-slate-600">
                       Nur freigegebene Google-Konten (Standard:{' '}
                       <span className="font-mono">{INITIAL_ALLOWED_EMAILS.join(', ')}</span>)
-                      erhalten serverseitig Zugriff auf die Cloud-JSON-Datenbank.
+                      erhalten serverseitig Zugriff auf die Cloud-Datenbank.
                     </p>
                   </div>
                   <button
@@ -269,10 +202,9 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   </div>
                   <p>
                     Du bist als <strong className="font-mono">{cloud.userEmail}</strong> angemeldet,
-                    aber Supabase hat keine Freigabe zurückgegeben. Falls deine E-Mail bereits in{' '}
-                    <code className="font-mono">public.ollama_allowed_emails</code> steht, führe
-                    bitte das aktualisierte SQL-Script aus dem Tab <strong>„Einrichtung & SQL“</strong>{' '}
-                    (inkl. GRANT-Rechten & Schema-Reload) einmalig erneut aus.
+                    aber Supabase hat keine Freigabe zurückgegeben. Prüfe die Tabelle{' '}
+                    <code className="font-mono">public.ollama_allowed_emails</code> sowie die
+                    RLS-/GRANT-Rechte in Supabase.
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -347,7 +279,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Space-saving info */}
+                  {/* Info */}
                   <div className="rounded-xl border border-[#1D4E89]/20 bg-[#EFF6FF] p-3 text-xs leading-relaxed text-[#1E3A8A]">
                     <strong>Isoliert & vollständig:</strong> Alle Daten liegen ausschließlich in
                     eigenen <code className="font-mono">ollama_*</code>-Tabellen (dein bestehendes
@@ -532,169 +464,14 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               )}
             </div>
           )}
-
-          {/* Tab 3: Setup & SQL */}
-          {tab === 'setup' && (
-            <div className="space-y-4 text-xs leading-relaxed">
-              {/* Step 1: SQL */}
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-[#18202C]">
-                    1. Tabellen, RLS & initiale E-Mails in Supabase anlegen
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={handleCopySql}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18202C] hover:border-[#1D4E89] hover:text-[#1D4E89]"
-                  >
-                    {sqlCopied ? (
-                      <>
-                        <Check className="h-3 w-3 text-[#0F766E]" />
-                        <span>SQL kopiert</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        <span>SQL kopieren</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-                <p className="text-slate-600">
-                  Füge das SQL-Script in deinem Supabase-Projekt unter{' '}
-                  <strong>SQL Editor → New Query</strong> ein und klicke auf <strong>Run</strong>.
-                  Es legt ausschließlich neue Tabellen mit dem Präfix{' '}
-                  <code className="font-mono">ollama_</code> (<code className="font-mono">ollama_allowed_emails</code>,{' '}
-                  <code className="font-mono">ollama_chats</code>,{' '}
-                  <code className="font-mono">ollama_worksheets</code>,{' '}
-                  <code className="font-mono">ollama_folders</code>) sowie den privaten Bucket{' '}
-                  <code className="font-mono">ollama_images</code> an. Bestehende Tabellen (z. B.{' '}
-                  <code className="font-mono">allowed_users</code>,{' '}
-                  <code className="font-mono">attachments</code>,{' '}
-                  <code className="font-mono">events</code>, <code className="font-mono">todos</code>)
-                  werden <strong>nicht</strong> verändert. Initial freigegeben:{' '}
-                  <code className="font-mono">torgeerik@gmail.com</code> &{' '}
-                  <code className="font-mono">torgeerik@googlemail.com</code>.
-                </p>
-              </div>
-
-              {/* Step 2: Google OAuth */}
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <h3 className="font-bold text-[#18202C]">
-                  2. Google Login & Redirect-URL aktivieren
-                </h3>
-                <ol className="list-decimal space-y-1 pl-5 text-slate-600">
-                  <li>
-                    Aktiviere in Supabase unter <strong>Authentication → Providers → Google</strong>{' '}
-                    den Google-Login (Client-ID & Secret aus der Google Cloud Console).
-                  </li>
-                  <li>
-                    Trage unter <strong>Authentication → URL Configuration → Redirect URLs</strong>{' '}
-                    diese Adresse ein:
-                  </li>
-                </ol>
-                <div className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5">
-                  <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-800">
-                    {redirectUrl}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={handleCopyRedirect}
-                    className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#1D4E89] hover:underline"
-                  >
-                    {redirectCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>{redirectCopied ? 'Kopiert' : 'Kopieren'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Step 3: Public connection */}
-              <form
-                onSubmit={handleSaveConfigSubmit}
-                className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5"
-              >
-                <h3 className="font-bold text-[#18202C]">
-                  3. Öffentliche Supabase-Verbindung hinterlegen
-                </h3>
-                {cloud.config?.source === 'env' ? (
-                  <div className="rounded-lg border border-[#0F766E]/30 bg-[#ECFDF5] px-3 py-2 text-[11px] text-[#064E3B]">
-                    Verbindung wurde fest über Build-Umgebungsvariablen (
-                    <code className="font-mono">VITE_SUPABASE_URL</code> /{' '}
-                    <code className="font-mono">VITE_SUPABASE_ANON_KEY</code>) konfiguriert.
-                  </div>
-                ) : (
-                  <>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                        Supabase Project URL
-                      </label>
-                      <input
-                        type="url"
-                        value={urlDraft}
-                        onChange={(e) => setUrlDraft(e.target.value)}
-                        placeholder="https://dein-projekt.supabase.co"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs focus:border-[#1D4E89] focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                        Öffentlicher Anon / Publishable Key (NIEMALS service_role!)
-                      </label>
-                      <input
-                        type="password"
-                        value={keyDraft}
-                        onChange={(e) => setKeyDraft(e.target.value)}
-                        placeholder="eyJhbGciOi... oder sb_publishable_..."
-                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs focus:border-[#1D4E89] focus:outline-none"
-                      />
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Der öffentliche Anon-Key ist sicher für den Browser, weil Row Level Security
-                      in PostgreSQL alle Anfragen ohne freigegebenes Google-Login blockiert. Für
-                      GitHub Pages kannst du beide Werte auch als Repository Secrets hinterlegen.
-                    </p>
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4E89] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#163D6B]"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        <span>Verbindung speichern</span>
-                      </button>
-                      {cloud.configured && (
-                        <button
-                          type="button"
-                          onClick={() => void onDisconnectConfig()}
-                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-slate-500 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Unlink className="h-3.5 w-3.5" />
-                          <span>Verbindung trennen</span>
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-
-                {configFeedback && (
-                  <div
-                    className={`rounded-lg px-3 py-2 text-[11px] ${
-                      configFeedback.type === 'ok'
-                        ? 'border border-[#0F766E]/30 bg-[#ECFDF5] text-[#064E3B]'
-                        : 'border border-red-200 bg-red-50 text-red-800'
-                    }`}
-                  >
-                    {configFeedback.text}
-                  </div>
-                )}
-              </form>
-            </div>
-          )}
         </div>
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-500">
           <span>
-            {cloud.configured ? `Status: verbunden (${cloud.config?.source === 'env' ? 'Env' : 'Lokal'})` : 'Noch nicht konfiguriert'}
+            {cloud.configured
+              ? `Status: verbunden (${cloud.config?.source === 'env' ? 'Env' : 'Lokal'})`
+              : 'Noch nicht konfiguriert'}
           </span>
           <button
             type="button"

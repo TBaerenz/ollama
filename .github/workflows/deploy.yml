@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '.github/keepalive.txt'
+      - '.github/workflows/supabase-keepalive.yml'
+      - '.github/workflows/github-actions-keepalive.yml'
   workflow_dispatch:
 
 permissions:

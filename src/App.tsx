@@ -57,7 +57,6 @@ import {
   addAllowedEmail,
   chatHasPendingWorksheet,
   checkCurrentUserAllowed,
-  clearSupabaseConfig,
   fetchCloudSummary,
   fetchSingleWorksheetFromCloud,
   formatBytesCompact,
@@ -68,7 +67,6 @@ import {
   pullChatsOnlyFromCloud,
   pushAllToCloud,
   removeAllowedEmail,
-  saveSupabaseConfig,
   signInWithGoogle,
   signOutCloud,
   syncBothWaysWithCloud,
@@ -555,31 +553,6 @@ export const App: React.FC = () => {
       unsubscribe?.();
     };
   }, [hydrated, refreshCloudState]);
-
-  const handleSaveCloudConfig = useCallback(
-    async (url: string, anonKey: string) => {
-      await saveSupabaseConfig(url, anonKey);
-      await refreshCloudState({ showStartupPrompt: false });
-    },
-    [refreshCloudState]
-  );
-
-  const handleDisconnectCloudConfig = useCallback(async () => {
-    await clearSupabaseConfig();
-    setShowCloudPrompt(false);
-    setCloud({
-      configured: false,
-      config: null,
-      userEmail: null,
-      isAuthorized: null,
-      allowedEmails: [],
-      summary: null,
-      isBusy: false,
-      lastSyncedAt: null,
-      lastMessage: null,
-      error: null,
-    });
-  }, []);
 
   const handleCloudSignIn = useCallback(async () => {
     setCloud((prev) => ({ ...prev, isBusy: true, error: null, lastMessage: null }));
@@ -1709,8 +1682,6 @@ export const App: React.FC = () => {
           setSettings((prev) => ({ ...prev, promptCloudSyncOnStartup: enabled }))
         }
         onClose={() => setIsCloudModalOpen(false)}
-        onSaveConfig={handleSaveCloudConfig}
-        onDisconnectConfig={handleDisconnectCloudConfig}
         onSignInGoogle={handleCloudSignIn}
         onSignOut={handleCloudSignOut}
         onSyncPullChatsOnly={handleSyncPullChatsOnly}
