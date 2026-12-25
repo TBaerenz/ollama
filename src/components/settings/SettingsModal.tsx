@@ -298,7 +298,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       Automatisch als echte Dateien auf der Festplatte speichern
                     </div>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
-                      Wähle einmal einen Ordner auf deinem PC (z. B. <code className="font-mono">Dokumente/LernStudio</code>). Alle Chats, Ordner und Arbeitsblätter werden automatisch als <code className="font-mono">.json</code>-Dateien gesichert und überleben selbst gelöschte Browserdaten.
+                      Wähle einmal einen Ordner auf deinem PC (z. B. <code className="font-mono">Dokumente/OllamaLokal</code>). Alle Chats, Ordner und Arbeitsblätter werden automatisch als <code className="font-mono">.json</code>-Dateien gesichert und überleben selbst gelöschte Browserdaten.
                     </p>
                   </div>
                 </div>

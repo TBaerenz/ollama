@@ -1,4 +1,4 @@
--- LernStudio Lokal — Supabase Cloud-Schema (isoliert mit Präfix "ollama_")
+-- OllamaLokal — Supabase Cloud-Schema (isoliert mit Präfix "ollama_")
 -- Bestehende Tabellen deines anderen Projekts (z. B. allowed_users, attachments, events, todos usw.)
 -- bleiben zu 100 % unberührt!
 -- Einmalig im Supabase SQL Editor ausführen.

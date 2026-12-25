@@ -1,4 +1,4 @@
-# LernStudio Lokal
+# OllamaLokal
 
 100 % lokal laufende, DSGVO-konforme Web-App für den Bildungsbereich (React + TypeScript + Vite + Ollama).
 Sie verbindet einen vollwertigen lokalen KI-Chat mit einem interaktiven **Arbeitsblatt-Studio (Split-Screen)** samt Live-A4-Vorschau, Drag & Drop, Inline-Bearbeitung sowie **PDF-** und editierbarem **Word (.docx)-Export**.

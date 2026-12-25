@@ -489,8 +489,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="no-print flex h-full w-72 shrink-0 flex-col border-r border-[#E2E6EC] bg-[#EEF1F5] text-[#18202C]">
       {/* Brand header */}
       <div className="flex items-center justify-between border-b border-[#E2E6EC] px-4 py-3.5">
-        <span className="whitespace-nowrap text-base font-bold tracking-tight text-[#18202C]">
-          LernStudio Lokal
+        <span className="flex items-center gap-2 whitespace-nowrap text-base font-bold tracking-tight text-[#18202C]">
+          <img src="./favicon.svg" alt="" className="h-6 w-6 rounded-md" />
+          <span>OllamaLokal</span>
         </span>
         <button
           type="button"

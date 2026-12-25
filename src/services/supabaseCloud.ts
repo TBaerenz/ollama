@@ -52,7 +52,7 @@ export const INITIAL_ALLOWED_EMAILS = [
   'torgeerik@googlemail.com',
 ] as const;
 
-export const SUPABASE_SETUP_SQL = `-- LernStudio Lokal — Supabase Cloud-Schema (isoliert mit Präfix "ollama_")
+export const SUPABASE_SETUP_SQL = `-- OllamaLokal — Supabase Cloud-Schema (isoliert mit Präfix "ollama_")
 -- Bestehende Tabellen deines anderen Projekts (z. B. allowed_users, attachments, events, todos usw.)
 -- bleiben zu 100 % unberührt!
 -- Einmalig im Supabase SQL Editor ausführen.

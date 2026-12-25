@@ -1090,7 +1090,7 @@ export async function exportWorksheetToDocx(
   const mmToTwip = (mm: number) => Math.round(mm * 56.6929);
 
   const docxDocument = new Document({
-    creator: 'LernStudio Lokal',
+    creator: 'OllamaLokal',
     title: worksheet.title || 'Arbeitsblatt',
     description: `${worksheet.subject} ${worksheet.gradeLevel}`.trim(),
     multiplePages: pm.mirrorMargins ? { type: MultiplePagesType.MIRROR_MARGINS } : undefined,
