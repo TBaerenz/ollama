@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   HardDrive,
+  HelpCircle,
   MessageSquare,
   PanelLeftClose,
   Pencil,
@@ -51,6 +52,7 @@ interface SidebarProps {
   onSelectModel: (model: string) => void;
   onRefreshModels: () => void;
   onOpenSettings: () => void;
+  onOpenHelp: () => void;
   diskSync: DiskSyncUiState;
   onReconnectDiskFolder: () => void;
 }
@@ -81,6 +83,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectModel,
   onRefreshModels,
   onOpenSettings,
+  onOpenHelp,
   diskSync,
   onReconnectDiskFolder,
 }) => {
@@ -746,6 +749,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={onOpenHelp}
+          className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-[#1D4E89]/50 hover:text-[#1D4E89]"
+        >
+          <span className="flex items-center gap-2 whitespace-nowrap">
+            <HelpCircle className="h-3.5 w-3.5 text-[#1D4E89]" />
+            PowerShell-Anleitung & Hilfe
+          </span>
+        </button>
 
         <button
           type="button"

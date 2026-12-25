@@ -36,6 +36,7 @@ interface ChatViewProps {
   isStudioOpen: boolean;
   onToggleStudio: () => void;
   onOpenSettings: () => void;
+  onOpenHelp?: () => void;
   reviseBlockLabel?: string | null;
   onClearReviseBlock?: () => void;
 }
@@ -82,6 +83,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   isStudioOpen,
   onToggleStudio,
   onOpenSettings,
+  onOpenHelp,
   reviseBlockLabel,
   onClearReviseBlock,
 }) => {
@@ -137,13 +139,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
             <span>{modelsError}</span>
           </div>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="font-semibold underline underline-offset-2 hover:text-amber-950 whitespace-nowrap"
-          >
-            Einstellungen öffnen
-          </button>
+          <div className="flex items-center gap-3">
+            {onOpenHelp && (
+              <button
+                type="button"
+                onClick={onOpenHelp}
+                className="font-semibold underline underline-offset-2 hover:text-amber-950 whitespace-nowrap"
+              >
+                PowerShell-Hilfe
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="font-semibold underline underline-offset-2 hover:text-amber-950 whitespace-nowrap"
+            >
+              Einstellungen öffnen
+            </button>
+          </div>
         </div>
       )}
 

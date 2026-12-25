@@ -50,6 +50,7 @@ import {
   type DirectoryHandleLike,
 } from './services/localFolderSync';
 import { SettingsModal, type DiskSyncUiState } from './components/settings/SettingsModal';
+import { SetupHelpModal } from './components/help/SetupHelpModal';
 
 function createNewChatSession(model?: string): ChatSession {
   const now = new Date().toISOString();
@@ -80,6 +81,7 @@ export const App: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isStudioOpen, setIsStudioOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [worksheetMode, setWorksheetMode] = useState(false);
   const [viewMode, setViewMode] = useState<WorksheetViewMode>('student');
   const [isStreaming, setIsStreaming] = useState(false);
@@ -1081,6 +1083,7 @@ export const App: React.FC = () => {
         }}
         onRefreshModels={() => void refreshModels()}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenHelp={() => setIsHelpOpen(true)}
         diskSync={diskSync}
         onReconnectDiskFolder={() => void handleReconnectDiskFolder()}
       />
@@ -1141,6 +1144,7 @@ export const App: React.FC = () => {
             isStudioOpen={isStudioOpen}
             onToggleStudio={handleToggleStudio}
             onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenHelp={() => setIsHelpOpen(true)}
             reviseBlockLabel={
               reviseBlock ? `${getBlockTypeLabel(reviseBlock.type)} (${reviseBlock.id})` : null
             }
@@ -1288,6 +1292,11 @@ export const App: React.FC = () => {
         onSyncNowToDisk={handleSyncNowToDisk}
         onRestoreFromDisk={handleRestoreFromDisk}
         onDisconnectDiskFolder={handleDisconnectDiskFolder}
+      />
+
+      <SetupHelpModal
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
       />
     </div>
   );
