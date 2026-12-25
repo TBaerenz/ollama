@@ -1,0 +1,6 @@
+{
+  "name": "LernStudio Lokal",
+  "description": "100 % lokal laufende, DSGVO-konforme KI-Chat- und Arbeitsblatt-Studio Web-App für den Bildungsbereich (React + Ollama) mit PDF- und Word-Export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
