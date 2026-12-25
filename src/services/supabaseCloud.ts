@@ -77,13 +77,11 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-  SELECT
-    auth.role() = 'authenticated'
-    AND EXISTS (
-      SELECT 1
-      FROM public.ollama_allowed_emails allowed
-      WHERE lower(allowed.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
-    );
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.ollama_allowed_emails allowed
+    WHERE lower(trim(allowed.email)) = lower(trim(coalesce(auth.jwt() ->> 'email', '')))
+  );
 $$;
 
 CREATE TABLE IF NOT EXISTS public.ollama_chats (
@@ -117,6 +115,15 @@ CREATE TABLE IF NOT EXISTS public.ollama_folders (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_by TEXT DEFAULT ''
 );
+
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  public.ollama_allowed_emails,
+  public.ollama_chats,
+  public.ollama_worksheets,
+  public.ollama_folders
+TO authenticated;
+GRANT EXECUTE ON FUNCTION public.ollama_is_allowed() TO authenticated;
 
 ALTER TABLE public.ollama_allowed_emails ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ollama_chats ENABLE ROW LEVEL SECURITY;
@@ -156,7 +163,6 @@ CREATE POLICY "ollama_folders_all"
   USING (public.ollama_is_allowed())
   WITH CHECK (public.ollama_is_allowed());
 
--- Privater Storage-Bucket für Arbeitsblatt-Bilder (isoliert von anderen Buckets!)
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('ollama_images', 'ollama_images', false)
 ON CONFLICT (id) DO NOTHING;
@@ -192,7 +198,8 @@ CREATE POLICY "ollama_images_delete"
   USING (bucket_id = 'ollama_images' AND public.ollama_is_allowed());
 
 CREATE INDEX IF NOT EXISTS idx_ollama_chats_updated_at ON public.ollama_chats (updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_ollama_worksheets_updated_at ON public.ollama_worksheets (updated_at DESC);`;
+CREATE INDEX IF NOT EXISTS idx_ollama_worksheets_updated_at ON public.ollama_worksheets (updated_at DESC);
+NOTIFY pgrst, 'reload schema';`;
 
 let cachedClient: SupabaseClient | null = null;
 let cachedConfigKey = '';
@@ -392,6 +399,7 @@ export function isValidEmail(email: string): boolean {
 export async function checkCurrentUserAllowed(email?: string | null): Promise<{
   allowed: boolean;
   entries: AllowedEmailEntry[];
+  error?: string;
 }> {
   const client = await getSupabaseClient();
   if (!client || !email) return { allowed: false, entries: [] };
@@ -401,12 +409,29 @@ export async function checkCurrentUserAllowed(email?: string | null): Promise<{
     .select('email, note, added_by, created_at')
     .order('created_at', { ascending: true });
 
-  if (error || !Array.isArray(data) || data.length === 0) {
+  if (error) {
+    const code = error.code ? ` [${error.code}]` : '';
+    return {
+      allowed: false,
+      entries: [],
+      error: `Supabase-Abfrage fehlgeschlagen${code}: ${error.message}`,
+    };
+  }
+
+  if (!Array.isArray(data) || data.length === 0) {
     return { allowed: false, entries: [] };
   }
 
   const normalized = email.trim().toLowerCase();
-  const allowed = data.some((entry) => entry.email.toLowerCase() === normalized);
+  const aliasEmail = normalized.endsWith('@googlemail.com')
+    ? normalized.replace(/@googlemail\.com$/, '@gmail.com')
+    : normalized.endsWith('@gmail.com')
+    ? normalized.replace(/@gmail\.com$/, '@googlemail.com')
+    : normalized;
+  const allowed = data.some((entry) => {
+    const e = entry.email.trim().toLowerCase();
+    return e === normalized || e === aliasEmail;
+  });
   return { allowed, entries: data as AllowedEmailEntry[] };
 }
 

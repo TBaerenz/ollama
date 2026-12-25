@@ -26,13 +26,11 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-  SELECT
-    auth.role() = 'authenticated'
-    AND EXISTS (
-      SELECT 1
-      FROM public.ollama_allowed_emails allowed
-      WHERE lower(allowed.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
-    );
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.ollama_allowed_emails allowed
+    WHERE lower(trim(allowed.email)) = lower(trim(coalesce(auth.jwt() ->> 'email', '')))
+  );
 $$;
 
 -- 3. Chats (schlankes JSON ohne Chat-Upload-Bilder / Duplikat-Snapshots)
@@ -70,7 +68,17 @@ CREATE TABLE IF NOT EXISTS public.ollama_folders (
   updated_by TEXT DEFAULT ''
 );
 
--- 6. Row Level Security (RLS) ausschließlich für ollama_*-Tabellen aktivieren
+-- 6. Explizite Rechte für angemeldete Nutzer (nur auf ollama_*-Objekte!)
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  public.ollama_allowed_emails,
+  public.ollama_chats,
+  public.ollama_worksheets,
+  public.ollama_folders
+TO authenticated;
+GRANT EXECUTE ON FUNCTION public.ollama_is_allowed() TO authenticated;
+
+-- 7. Row Level Security (RLS) ausschließlich für ollama_*-Tabellen aktivieren
 ALTER TABLE public.ollama_allowed_emails ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ollama_chats ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ollama_worksheets ENABLE ROW LEVEL SECURITY;
@@ -109,7 +117,7 @@ CREATE POLICY "ollama_folders_all"
   USING (public.ollama_is_allowed())
   WITH CHECK (public.ollama_is_allowed());
 
--- 7. Privater Storage-Bucket für Arbeitsblatt-Bilder (isoliert von anderen Buckets!)
+-- 8. Privater Storage-Bucket für Arbeitsblatt-Bilder (isoliert von anderen Buckets!)
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('ollama_images', 'ollama_images', false)
 ON CONFLICT (id) DO NOTHING;
@@ -144,6 +152,7 @@ CREATE POLICY "ollama_images_delete"
   TO authenticated
   USING (bucket_id = 'ollama_images' AND public.ollama_is_allowed());
 
--- 8. Indizes für schnelle Sync-Übersichten
+-- 9. Indizes & PostgREST Schema-Cache neu laden
 CREATE INDEX IF NOT EXISTS idx_ollama_chats_updated_at ON public.ollama_chats (updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ollama_worksheets_updated_at ON public.ollama_worksheets (updated_at DESC);
+NOTIFY pgrst, 'reload schema';

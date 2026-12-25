@@ -478,6 +478,19 @@ export const App: React.FC = () => {
 
       try {
         const allowCheck = await checkCurrentUserAllowed(email);
+        if (allowCheck.error) {
+          setCloud((prev) => ({
+            ...prev,
+            configured: true,
+            config: cfg,
+            userEmail: email,
+            isAuthorized: null,
+            allowedEmails: [],
+            summary: null,
+            error: allowCheck.error ?? null,
+          }));
+          return;
+        }
         if (!allowCheck.allowed) {
           setCloud((prev) => ({
             ...prev,

@@ -269,16 +269,29 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   </div>
                   <p>
                     Du bist als <strong className="font-mono">{cloud.userEmail}</strong> angemeldet,
-                    aber diese E-Mail steht nicht auf der Supabase-Freigabeliste.
+                    aber Supabase hat keine Freigabe zurückgegeben. Falls deine E-Mail bereits in{' '}
+                    <code className="font-mono">public.ollama_allowed_emails</code> steht, führe
+                    bitte das aktualisierte SQL-Script aus dem Tab <strong>„Einrichtung & SQL“</strong>{' '}
+                    (inkl. GRANT-Rechten & Schema-Reload) einmalig erneut aus.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => void onSignOut()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>Abmelden & anderes Konto wählen</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void onRefreshSummary()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4E89] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163D6B]"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>Erneut prüfen</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onSignOut()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Abmelden & anderes Konto wählen</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-4">
