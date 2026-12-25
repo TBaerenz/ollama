@@ -51,6 +51,28 @@ import {
 } from './services/localFolderSync';
 import { SettingsModal, type DiskSyncUiState } from './components/settings/SettingsModal';
 import { SetupHelpModal } from './components/help/SetupHelpModal';
+import { CloudSyncModal, type CloudUiState } from './components/cloud/CloudSyncModal';
+import { CloudSyncPromptBanner } from './components/cloud/CloudSyncPromptBanner';
+import {
+  addAllowedEmail,
+  chatHasPendingWorksheet,
+  checkCurrentUserAllowed,
+  clearSupabaseConfig,
+  fetchCloudSummary,
+  fetchSingleWorksheetFromCloud,
+  formatBytesCompact,
+  getCloudSession,
+  loadSupabaseConfig,
+  materializeWorksheetFromChat,
+  onCloudAuthChange,
+  pullChatsOnlyFromCloud,
+  pushAllToCloud,
+  removeAllowedEmail,
+  saveSupabaseConfig,
+  signInWithGoogle,
+  signOutCloud,
+  syncBothWaysWithCloud,
+} from './services/supabaseCloud';
 
 function createNewChatSession(model?: string): ChatSession {
   const now = new Date().toISOString();
@@ -82,6 +104,20 @@ export const App: React.FC = () => {
   const [isStudioOpen, setIsStudioOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isCloudModalOpen, setIsCloudModalOpen] = useState(false);
+  const [showCloudPrompt, setShowCloudPrompt] = useState(false);
+  const [cloud, setCloud] = useState<CloudUiState>({
+    configured: false,
+    config: null,
+    userEmail: null,
+    isAuthorized: null,
+    allowedEmails: [],
+    summary: null,
+    isBusy: false,
+    lastSyncedAt: null,
+    lastMessage: null,
+    error: null,
+  });
   const [worksheetMode, setWorksheetMode] = useState(false);
   const [viewMode, setViewMode] = useState<WorksheetViewMode>('student');
   const [isStreaming, setIsStreaming] = useState(false);
@@ -403,6 +439,338 @@ export const App: React.FC = () => {
     }));
   }, []);
 
+  // Refresh Supabase cloud auth status, email allowlist, and lightweight storage summary
+  const refreshCloudState = useCallback(
+    async (options?: { showStartupPrompt?: boolean }) => {
+      const cfg = await loadSupabaseConfig();
+      if (!cfg) {
+        setCloud((prev) => ({
+          ...prev,
+          configured: false,
+          config: null,
+          userEmail: null,
+          isAuthorized: null,
+          allowedEmails: [],
+          summary: null,
+          error: null,
+        }));
+        return;
+      }
+
+      const session = await getCloudSession();
+      const email = session?.user?.email ?? null;
+      if (!email) {
+        setCloud((prev) => ({
+          ...prev,
+          configured: true,
+          config: cfg,
+          userEmail: null,
+          isAuthorized: null,
+          allowedEmails: [],
+          summary: null,
+          error: null,
+        }));
+        if (options?.showStartupPrompt && latestPayloadRef.current.settings.promptCloudSyncOnStartup !== false) {
+          setShowCloudPrompt(true);
+        }
+        return;
+      }
+
+      try {
+        const allowCheck = await checkCurrentUserAllowed(email);
+        if (!allowCheck.allowed) {
+          setCloud((prev) => ({
+            ...prev,
+            configured: true,
+            config: cfg,
+            userEmail: email,
+            isAuthorized: false,
+            allowedEmails: [],
+            summary: null,
+            error: null,
+          }));
+          if (options?.showStartupPrompt && latestPayloadRef.current.settings.promptCloudSyncOnStartup !== false) {
+            setShowCloudPrompt(true);
+          }
+          return;
+        }
+
+        const summary = await fetchCloudSummary();
+        setCloud((prev) => ({
+          ...prev,
+          configured: true,
+          config: cfg,
+          userEmail: email,
+          isAuthorized: true,
+          allowedEmails: allowCheck.entries,
+          summary,
+          error: null,
+        }));
+        if (options?.showStartupPrompt && latestPayloadRef.current.settings.promptCloudSyncOnStartup !== false) {
+          setShowCloudPrompt(true);
+        }
+      } catch (err) {
+        setCloud((prev) => ({
+          ...prev,
+          configured: true,
+          config: cfg,
+          userEmail: email,
+          error: err instanceof Error ? err.message : 'Cloud-Status konnte nicht geprüft werden.',
+        }));
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    (async () => {
+      await refreshCloudState({ showStartupPrompt: true });
+      if (!active) return;
+      unsubscribe = await onCloudAuthChange((event) => {
+        if (event === 'SIGNED_IN') {
+          void refreshCloudState({ showStartupPrompt: true });
+        } else if (event === 'SIGNED_OUT') {
+          void refreshCloudState({ showStartupPrompt: false });
+        }
+      });
+    })();
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [hydrated, refreshCloudState]);
+
+  const handleSaveCloudConfig = useCallback(
+    async (url: string, anonKey: string) => {
+      await saveSupabaseConfig(url, anonKey);
+      await refreshCloudState({ showStartupPrompt: false });
+    },
+    [refreshCloudState]
+  );
+
+  const handleDisconnectCloudConfig = useCallback(async () => {
+    await clearSupabaseConfig();
+    setShowCloudPrompt(false);
+    setCloud({
+      configured: false,
+      config: null,
+      userEmail: null,
+      isAuthorized: null,
+      allowedEmails: [],
+      summary: null,
+      isBusy: false,
+      lastSyncedAt: null,
+      lastMessage: null,
+      error: null,
+    });
+  }, []);
+
+  const handleCloudSignIn = useCallback(async () => {
+    setCloud((prev) => ({ ...prev, isBusy: true, error: null, lastMessage: null }));
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setCloud((prev) => ({
+        ...prev,
+        isBusy: false,
+        error: err instanceof Error ? err.message : 'Google-Anmeldung fehlgeschlagen.',
+      }));
+    }
+  }, []);
+
+  const handleCloudSignOut = useCallback(async () => {
+    setCloud((prev) => ({ ...prev, isBusy: true, error: null, lastMessage: null }));
+    try {
+      await signOutCloud();
+      setShowCloudPrompt(false);
+      await refreshCloudState({ showStartupPrompt: false });
+    } catch (err) {
+      setCloud((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : 'Abmeldung fehlgeschlagen.',
+      }));
+    } finally {
+      setCloud((prev) => ({ ...prev, isBusy: false }));
+    }
+  }, [refreshCloudState]);
+
+  const handleSyncPullChatsOnly = useCallback(async () => {
+    setCloud((prev) => ({ ...prev, isBusy: true, error: null, lastMessage: null }));
+    try {
+      const { chats: localChats, worksheets: localWorksheets, folders: localFolders } =
+        latestPayloadRef.current;
+      const result = await pullChatsOnlyFromCloud(localChats, localWorksheets, localFolders);
+      setChats(result.mergedChats);
+      setFolders(result.mergedFolders);
+      setShowCloudPrompt(false);
+      const summary = await fetchCloudSummary();
+      setCloud((prev) => ({
+        ...prev,
+        isBusy: false,
+        summary,
+        lastSyncedAt: new Date().toISOString(),
+        lastMessage: `${result.newOrUpdatedCount} Chat(s) geladen. Arbeitsblätter werden erst beim Öffnen erzeugt.`,
+        error: null,
+      }));
+    } catch (err) {
+      setCloud((prev) => ({
+        ...prev,
+        isBusy: false,
+        error: err instanceof Error ? err.message : 'Chats konnten nicht geladen werden.',
+      }));
+    }
+  }, []);
+
+  const handleSyncBothWays = useCallback(async () => {
+    if (!cloud.userEmail) return;
+    setCloud((prev) => ({ ...prev, isBusy: true, error: null, lastMessage: null }));
+    try {
+      const { chats: localChats, worksheets: localWorksheets, folders: localFolders } =
+        latestPayloadRef.current;
+      const result = await syncBothWaysWithCloud({
+        localChats,
+        localWorksheets,
+        localFolders,
+        userEmail: cloud.userEmail,
+      });
+      setChats(result.mergedChats);
+      setWorksheets(result.mergedWorksheets);
+      setFolders(result.mergedFolders);
+      setShowCloudPrompt(false);
+      const summary = await fetchCloudSummary();
+      setCloud((prev) => ({
+        ...prev,
+        isBusy: false,
+        summary,
+        lastSyncedAt: new Date().toISOString(),
+        lastMessage: `Sync fertig: ${result.pulledChats} Chats, ${result.pulledWorksheets} Blätter (${result.imagesUploaded} Bilder hoch, ${result.imagesDownloaded} geladen, ${formatBytesCompact(result.pushedBytes)} JSON).`,
+        error: null,
+      }));
+    } catch (err) {
+      setCloud((prev) => ({
+        ...prev,
+        isBusy: false,
+        error: err instanceof Error ? err.message : 'Synchronisation fehlgeschlagen.',
+      }));
+    }
+  }, [cloud.userEmail]);
+
+  const handlePushAllToCloud = useCallback(async () => {
+    if (!cloud.userEmail) return;
+    setCloud((prev) => ({ ...prev, isBusy: true, error: null, lastMessage: null }));
+    try {
+      const { chats: localChats, worksheets: localWorksheets, folders: localFolders } =
+        latestPayloadRef.current;
+      const result = await pushAllToCloud({
+        chats: localChats,
+        worksheets: localWorksheets,
+        folders: localFolders,
+        userEmail: cloud.userEmail,
+      });
+      const summary = await fetchCloudSummary();
+      setCloud((prev) => ({
+        ...prev,
+        isBusy: false,
+        summary,
+        lastSyncedAt: new Date().toISOString(),
+        lastMessage: `${result.chatsUploaded} Chats, ${result.worksheetsUploaded} Blätter & ${result.imagesUploaded} Bilder gesichert (${formatBytesCompact(result.totalBytes)} JSON${result.imageBytes > 0 ? ` + ${formatBytesCompact(result.imageBytes)} Bilder` : ''}).`,
+        error: null,
+      }));
+    } catch (err) {
+      setCloud((prev) => ({
+        ...prev,
+        isBusy: false,
+        error: err instanceof Error ? err.message : 'Upload in die Cloud fehlgeschlagen.',
+      }));
+    }
+  }, [cloud.userEmail]);
+
+  const handleAddAllowedEmail = useCallback(
+    async (email: string, note: string) => {
+      if (!cloud.userEmail) throw new Error('Nicht angemeldet.');
+      setCloud((prev) => ({ ...prev, isBusy: true }));
+      try {
+        const entries = await addAllowedEmail(email, note, cloud.userEmail);
+        setCloud((prev) => ({ ...prev, isBusy: false, allowedEmails: entries }));
+      } catch (err) {
+        setCloud((prev) => ({ ...prev, isBusy: false }));
+        throw err;
+      }
+    },
+    [cloud.userEmail]
+  );
+
+  const handleRemoveAllowedEmail = useCallback(
+    async (email: string) => {
+      if (!cloud.userEmail) throw new Error('Nicht angemeldet.');
+      setCloud((prev) => ({ ...prev, isBusy: true }));
+      try {
+        const entries = await removeAllowedEmail(email, cloud.userEmail);
+        setCloud((prev) => ({ ...prev, isBusy: false, allowedEmails: entries }));
+      } catch (err) {
+        setCloud((prev) => ({ ...prev, isBusy: false }));
+        throw err;
+      }
+    },
+    [cloud.userEmail]
+  );
+
+  // Lazy worksheet generation: creates the worksheet only when a synced chat is opened/loaded
+  const ensureWorksheetForChat = useCallback(
+    async (target: ChatSession, preferredWorksheetId?: string) => {
+      const targetId = preferredWorksheetId ?? target.activeWorksheetId;
+      if (targetId && worksheetsRef.current.some((w) => w.id === targetId)) {
+        setActiveWorksheetId(targetId);
+        setIsStudioOpen(true);
+        if (target.needsWorksheetGeneration) {
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id === target.id ? { ...c, needsWorksheetGeneration: undefined } : c
+            )
+          );
+        }
+        return;
+      }
+
+      // 1. Prefer cloud worksheet row (includes manually inserted images from `ollama_images` bucket)
+      let generated: WorksheetDocument | null = null;
+      if (targetId && cloud.isAuthorized) {
+        generated = await fetchSingleWorksheetFromCloud(targetId, worksheetsRef.current);
+      }
+
+      // 2. Fallback: generate directly from the chat's JSON payload
+      if (!generated) {
+        generated = materializeWorksheetFromChat(target, worksheetsRef.current);
+      }
+
+      if (generated) {
+        setWorksheets((prev) => {
+          const exists = prev.some((w) => w.id === generated!.id);
+          return exists
+            ? prev.map((w) => (w.id === generated!.id ? generated! : w))
+            : [generated!, ...prev];
+        });
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === target.id
+              ? {
+                  ...c,
+                  activeWorksheetId: generated!.id,
+                  needsWorksheetGeneration: undefined,
+                }
+              : c
+          )
+        );
+        setActiveWorksheetId(generated.id);
+        setIsStudioOpen(true);
+      }
+    },
+    [cloud.isAuthorized]
+  );
+
   // Load Ollama models
   const refreshModels = useCallback(async (overrideSettings?: AppSettings) => {
     setModelsLoading(true);
@@ -548,9 +916,16 @@ export const App: React.FC = () => {
     if (target?.model && models.some((m) => m.name === target.model)) {
       setSelectedModel(target.model);
     }
-    if (target?.activeWorksheetId && worksheets.some((w) => w.id === target.activeWorksheetId)) {
-      setActiveWorksheetId(target.activeWorksheetId);
-      setIsStudioOpen(true);
+    if (target) {
+      if (target.needsWorksheetGeneration || chatHasPendingWorksheet(target, worksheetsRef.current)) {
+        void ensureWorksheetForChat(target);
+      } else if (
+        target.activeWorksheetId &&
+        worksheetsRef.current.some((w) => w.id === target.activeWorksheetId)
+      ) {
+        setActiveWorksheetId(target.activeWorksheetId);
+        setIsStudioOpen(true);
+      }
     }
   };
 
@@ -1084,6 +1459,15 @@ export const App: React.FC = () => {
         onRefreshModels={() => void refreshModels()}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenHelp={() => setIsHelpOpen(true)}
+        onOpenCloud={() => setIsCloudModalOpen(true)}
+        cloudConnected={Boolean(cloud.userEmail && cloud.isAuthorized)}
+        cloudLabel={
+          cloud.userEmail && cloud.isAuthorized
+            ? 'Cloud verbunden'
+            : cloud.configured
+            ? 'Cloud-Sync (Login)'
+            : 'Cloud-Sync (Supabase)'
+        }
         diskSync={diskSync}
         onReconnectDiskFolder={() => void handleReconnectDiskFolder()}
       />
@@ -1102,8 +1486,12 @@ export const App: React.FC = () => {
             onSend={(payload) => void sendMessage(payload)}
             onStop={() => abortControllerRef.current?.abort()}
             onOpenWorksheet={(id) => {
-              setActiveWorksheetId(id);
-              setIsStudioOpen(true);
+              if (worksheetsRef.current.some((w) => w.id === id)) {
+                setActiveWorksheetId(id);
+                setIsStudioOpen(true);
+              } else if (activeChat) {
+                void ensureWorksheetForChat(activeChat, id);
+              }
             }}
             onRetryWorksheet={handleRetryWorksheet}
             onInsertImageToWorksheet={handleInsertImageToWorksheet}
@@ -1145,6 +1533,7 @@ export const App: React.FC = () => {
             onToggleStudio={handleToggleStudio}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onOpenHelp={() => setIsHelpOpen(true)}
+            localWorksheetIds={worksheets.map((w) => w.id)}
             reviseBlockLabel={
               reviseBlock ? `${getBlockTypeLabel(reviseBlock.type)} (${reviseBlock.id})` : null
             }
@@ -1297,6 +1686,47 @@ export const App: React.FC = () => {
       <SetupHelpModal
         isOpen={isHelpOpen}
         onClose={() => setIsHelpOpen(false)}
+      />
+
+      <CloudSyncModal
+        isOpen={isCloudModalOpen}
+        cloud={cloud}
+        promptOnStartup={settings.promptCloudSyncOnStartup !== false}
+        onTogglePromptOnStartup={(enabled) =>
+          setSettings((prev) => ({ ...prev, promptCloudSyncOnStartup: enabled }))
+        }
+        onClose={() => setIsCloudModalOpen(false)}
+        onSaveConfig={handleSaveCloudConfig}
+        onDisconnectConfig={handleDisconnectCloudConfig}
+        onSignInGoogle={handleCloudSignIn}
+        onSignOut={handleCloudSignOut}
+        onSyncPullChatsOnly={handleSyncPullChatsOnly}
+        onSyncBothWays={handleSyncBothWays}
+        onPushAll={handlePushAllToCloud}
+        onRefreshSummary={() => refreshCloudState({ showStartupPrompt: false })}
+        onAddAllowedEmail={handleAddAllowedEmail}
+        onRemoveAllowedEmail={handleRemoveAllowedEmail}
+      />
+
+      <CloudSyncPromptBanner
+        isOpen={showCloudPrompt && !isCloudModalOpen}
+        userEmail={cloud.userEmail}
+        isAuthorized={cloud.isAuthorized}
+        summary={cloud.summary}
+        isBusy={cloud.isBusy}
+        onSignInGoogle={handleCloudSignIn}
+        onPullChatsOnly={handleSyncPullChatsOnly}
+        onSyncBothWays={handleSyncBothWays}
+        onDismiss={(dontAskAgain) => {
+          setShowCloudPrompt(false);
+          if (dontAskAgain) {
+            setSettings((prev) => ({ ...prev, promptCloudSyncOnStartup: false }));
+          }
+        }}
+        onOpenModal={() => {
+          setShowCloudPrompt(false);
+          setIsCloudModalOpen(true);
+        }}
       />
     </div>
   );

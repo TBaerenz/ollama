@@ -16,6 +16,7 @@
     "@fontsource/ibm-plex-mono": "^5.1.1",
     "@fontsource/plus-jakarta-sans": "^5.1.1",
     "@fontsource/source-serif-4": "^5.1.1",
+    "@supabase/supabase-js": "^2.121.0",
     "docx": "^9.1.1",
     "file-saver": "^2.0.5",
     "idb-keyval": "^6.2.1",

@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customSystemPrompt: '',
   worksheetZoom: 100,
   showMargins: true,
+  promptCloudSyncOnStartup: true,
 };
 
 export async function loadChats(): Promise<ChatSession[]> {

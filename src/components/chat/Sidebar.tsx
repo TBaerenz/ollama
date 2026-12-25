@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Cloud,
   FileText,
   Folder,
   FolderInput,
@@ -53,6 +54,9 @@ interface SidebarProps {
   onRefreshModels: () => void;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
+  onOpenCloud?: () => void;
+  cloudLabel?: string;
+  cloudConnected?: boolean;
   diskSync: DiskSyncUiState;
   onReconnectDiskFolder: () => void;
 }
@@ -84,6 +88,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRefreshModels,
   onOpenSettings,
   onOpenHelp,
+  onOpenCloud,
+  cloudLabel,
+  cloudConnected,
   diskSync,
   onReconnectDiskFolder,
 }) => {
@@ -196,12 +203,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </span>
           <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 tabular-nums">
             <span>{formatDateDe(chat.updatedAt)}</span>
-            {chat.activeWorksheetId && (
+            {chat.needsWorksheetGeneration ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[#0F766E] font-medium">Blatt beim Öffnen</span>
+              </>
+            ) : chat.activeWorksheetId ? (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="text-[#1D4E89]">Arbeitsblatt</span>
               </>
-            )}
+            ) : null}
           </span>
         </button>
 
@@ -746,6 +758,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     : `Auto-Save: ${diskSync.folderName}`
                   : `Sync fortsetzen: ${diskSync.folderName}`}
               </span>
+            </span>
+          </button>
+        )}
+
+        {onOpenCloud && (
+          <button
+            type="button"
+            onClick={onOpenCloud}
+            className={`flex w-full items-center justify-between rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+              cloudConnected
+                ? 'border-[#0F766E]/35 bg-[#ECFDF5] text-[#064E3B] hover:bg-[#D1FAE5]'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-[#1D4E89]/50 hover:text-[#1D4E89]'
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+              <Cloud
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  cloudConnected ? 'text-[#0F766E]' : 'text-[#1D4E89]'
+                }`}
+              />
+              <span className="truncate">{cloudLabel ?? 'Cloud-Sync (Supabase)'}</span>
             </span>
           </button>
         )}

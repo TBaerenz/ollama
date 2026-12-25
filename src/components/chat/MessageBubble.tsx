@@ -28,6 +28,7 @@ interface MessageBubbleProps {
   onInsertImageToWorksheet?: (image: ImageAttachment) => void;
   onOpenDiff?: (message: ChatMessage) => void;
   onUndoAiChange?: (message: ChatMessage) => void;
+  isWorksheetMissingLocally?: boolean;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -37,6 +38,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onInsertImageToWorksheet,
   onOpenDiff,
   onUndoAiChange,
+  isWorksheetMissingLocally,
 }) => {
   const [copied, setCopied] = useState(false);
   const [showRawJson, setShowRawJson] = useState(false);
@@ -101,6 +103,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   )}
                 </div>
               ))}
+            </div>
+          )}
+
+          {(message.imagesStrippedInCloud || message.sourcesStrippedInCloud) && (
+            <div className="rounded-md bg-white/15 px-2.5 py-1 text-[11px] text-white/90">
+              Platzsparender Cloud-Sync: Bild-/Rohtext-Anhänge bleiben nur auf dem ursprünglichen Gerät gespeichert.
             </div>
           )}
 
@@ -176,7 +184,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 <FileText className="h-5 w-5 shrink-0 text-[#0F766E]" />
                 <div>
                   <div className="text-sm font-semibold text-[#18202C]">
-                    {message.aiReverted
+                    {isWorksheetMissingLocally
+                      ? 'Arbeitsblatt bereit zur Erzeugung'
+                      : message.aiReverted
                       ? 'KI-Änderung rückgängig gemacht'
                       : message.revisedBlockId
                       ? 'Einzelnes Element überarbeitet'
@@ -185,7 +195,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       : 'Arbeitsblatt bereit'}
                   </div>
                   <div className="text-xs text-slate-600">
-                    {message.aiReverted
+                    {isWorksheetMissingLocally
+                      ? 'Wurde platzsparend aus der Cloud geladen — klicke rechts, um es jetzt lokal zu erzeugen.'
+                      : message.aiReverted
                       ? 'Die vorherige Version des Arbeitsblatts wurde wiederhergestellt.'
                       : message.revisedBlockId
                       ? 'Nur das ausgewählte Element wurde ersetzt; alle anderen blieben unverändert.'
@@ -198,7 +210,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 onClick={() => onOpenWorksheet(message.worksheetId!)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#0D625B]"
               >
-                <span>Im Studio öffnen</span>
+                <span>{isWorksheetMissingLocally ? 'Jetzt erzeugen & öffnen' : 'Im Studio öffnen'}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>

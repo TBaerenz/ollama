@@ -140,10 +140,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span>DSGVO- & Offline-Schutz aktiv</span>
             </div>
             <ul className="mt-2 space-y-1 pl-6 list-disc leading-relaxed">
-              <li>Strikte Content Security Policy (CSP) blockiert alle externen Anfragen.</li>
-              <li>Keine Google Fonts, keine CDNs, kein Tracking, keine Cloud-APIs.</li>
+              <li>Strikte Content Security Policy (CSP) erlaubt nur lokale Anfragen & optional dein eigenes Supabase-Projekt.</li>
+              <li>Keine Google Fonts, keine CDNs, kein Tracking.</li>
               <li>PDF-, DOCX- und Text-Analysen sowie Exporte erfolgen zu 100 % im Browser.</li>
-              <li>Alle Chats, Arbeitsblätter und Bilder liegen lokal in IndexedDB.</li>
+              <li>Alle Chats, Arbeitsblätter und Bilder liegen lokal in IndexedDB (optionaler Cloud-Sync nutzt isolierte <code className="font-mono">ollama_*</code>-Tabellen + privaten Bilder-Bucket).</li>
             </ul>
           </div>
 

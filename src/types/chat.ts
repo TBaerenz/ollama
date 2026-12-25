@@ -40,6 +40,10 @@ export interface ChatMessage {
   revisedBlockId?: string;
   /** True after user clicked Undo on this AI update */
   aiReverted?: boolean;
+  /** True when binary image blobs were omitted during space-saving cloud sync */
+  imagesStrippedInCloud?: boolean;
+  /** True when large extracted PDF/DOCX text was omitted during space-saving cloud sync */
+  sourcesStrippedInCloud?: boolean;
 }
 
 export interface FolderItem {
@@ -58,6 +62,8 @@ export interface ChatSession {
   activeWorksheetId?: string;
   model?: string;
   folderId?: string | null;
+  /** True if chat came from cloud sync and its worksheet has not been materialized locally yet */
+  needsWorksheetGeneration?: boolean;
 }
 
 export interface OllamaModelDetails {
@@ -83,4 +89,6 @@ export interface AppSettings {
   customSystemPrompt: string;
   worksheetZoom: number;
   showMargins: boolean;
+  /** Prompt to sync with Supabase Cloud when opening the app */
+  promptCloudSyncOnStartup?: boolean;
 }

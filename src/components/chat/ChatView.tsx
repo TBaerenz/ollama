@@ -37,6 +37,7 @@ interface ChatViewProps {
   onToggleStudio: () => void;
   onOpenSettings: () => void;
   onOpenHelp?: () => void;
+  localWorksheetIds?: string[];
   reviseBlockLabel?: string | null;
   onClearReviseBlock?: () => void;
 }
@@ -84,9 +85,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onToggleStudio,
   onOpenSettings,
   onOpenHelp,
+  localWorksheetIds,
   reviseBlockLabel,
   onClearReviseBlock,
 }) => {
+  const wsIdSet = React.useMemo(() => new Set(localWorksheetIds ?? []), [localWorksheetIds]);
   const scrollEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -222,6 +225,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 onInsertImageToWorksheet={onInsertImageToWorksheet}
                 onOpenDiff={onOpenDiff}
                 onUndoAiChange={onUndoAiChange}
+                isWorksheetMissingLocally={Boolean(
+                  msg.worksheetId && localWorksheetIds && !wsIdSet.has(msg.worksheetId)
+                )}
               />
             ))}
             <div ref={scrollEndRef} />

@@ -146,6 +146,8 @@ export interface ImageBlock extends BaseBlock {
   border: boolean;
   /** Standard block layout or text wrapping around image */
   wrapMode?: ImageWrapMode;
+  /** Storage path in private Supabase bucket `ollama_images` */
+  cloudImagePath?: string;
 }
 
 export interface DividerBlock extends BaseBlock {
