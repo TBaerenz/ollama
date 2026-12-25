@@ -52,13 +52,41 @@ export function supportsVision(model?: OllamaModel | null): boolean {
   return false;
 }
 
+function formatFetchError(err: unknown, endpoint: string, settings: AppSettings): Error {
+  if (err instanceof TypeError && /fetch|network/i.test(err.message)) {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const isHttps = origin.startsWith('https://');
+    if (settings.useProxy) {
+      return new Error(
+        `Verbindung zu ${endpoint} fehlgeschlagen (Proxy nicht erreichbar). Prüfe, ob „npm run dev“ und Ollama (127.0.0.1:11434) laufen.`
+      );
+    }
+    return new Error(
+      `Browser blockierte den Zugriff auf ${endpoint} („Failed to fetch“). Mögliche Ursachen: ` +
+        `1) CORS: Setze OLLAMA_ORIGINS="${origin}" und starte Ollama neu. ` +
+        `2) ${
+          isHttps
+            ? 'Diese Seite läuft über HTTPS (oder in einer Vorschau/Iframe) — Browser blockieren oft Zugriffe von HTTPS auf lokales HTTP. Erlaube „Lokales Netzwerk“ im Browser oder starte die App lokal per „npm run dev“.'
+            : 'Prüfe, ob Ollama wirklich unter dieser URL antwortet (z. B. http://localhost:11434 statt 127.0.0.1).'
+        }`
+    );
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
+
 export async function fetchOllamaModels(settings: AppSettings, signal?: AbortSignal): Promise<OllamaModel[]> {
   const endpoint = resolveOllamaEndpoint(settings, '/api/tags');
-  const response = await fetch(endpoint, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw formatFetchError(err, endpoint, settings);
+  }
 
   if (!response.ok) {
     if (response.status === 404 && settings.useProxy) {
@@ -88,19 +116,25 @@ export async function streamOllamaChat({
   }
 
   const endpoint = resolveOllamaEndpoint(settings, '/api/chat');
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal,
-    body: JSON.stringify({
-      model,
-      messages,
-      stream: true,
-      options: {
-        temperature,
-      },
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
+        model,
+        messages,
+        stream: true,
+        options: {
+          temperature,
+        },
+      }),
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw formatFetchError(err, endpoint, settings);
+  }
 
   if (!response.ok) {
     if (response.status === 404 && settings.useProxy) {
