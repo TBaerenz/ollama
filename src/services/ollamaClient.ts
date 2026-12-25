@@ -35,7 +35,10 @@ export function resolveOllamaEndpoint(settings: AppSettings, path: string): stri
   if (settings.useProxy) {
     return `/api/ollama${normalizedPath}`;
   }
-  const base = settings.ollamaBaseUrl.trim().replace(/\/+$/, '');
+  const base = settings.ollamaBaseUrl
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api(?:\/ollama)?$/i, '');
   return `${base}${normalizedPath}`;
 }
 
@@ -58,8 +61,13 @@ export async function fetchOllamaModels(settings: AppSettings, signal?: AbortSig
   });
 
   if (!response.ok) {
+    if (response.status === 404 && settings.useProxy) {
+      throw new Error(
+        `HTTP 404 unter ${endpoint}: Auf dieser Umgebung ist kein Vite-Proxy aktiv (z. B. GitHub Pages oder npm run preview). Deaktiviere in den Einstellungen „Lokalen Vite-Proxy verwenden“ und verbinde dich direkt mit http://127.0.0.1:11434.`
+      );
+    }
     throw new Error(
-      `Ollama antwortete mit HTTP ${response.status}. Bitte prüfe, ob Ollama lokal unter 127.0.0.1:11434 läuft.`
+      `Ollama antwortete mit HTTP ${response.status} unter ${endpoint}. Bitte prüfe URL (${settings.useProxy ? 'Vite-Proxy' : settings.ollamaBaseUrl}) und ob Ollama lokal unter 127.0.0.1:11434 läuft.`
     );
   }
 
@@ -95,9 +103,14 @@ export async function streamOllamaChat({
   });
 
   if (!response.ok) {
+    if (response.status === 404 && settings.useProxy) {
+      throw new Error(
+        `HTTP 404 unter ${endpoint}: Kein Vite-Proxy aktiv. Deaktiviere in den Einstellungen „Lokalen Vite-Proxy verwenden“.`
+      );
+    }
     const errText = await response.text().catch(() => '');
     throw new Error(
-      `Ollama-Fehler (HTTP ${response.status}): ${errText || 'Das Modell konnte nicht antworten.'}`
+      `Ollama-Fehler (HTTP ${response.status} unter ${endpoint}): ${errText || 'Das Modell konnte nicht antworten.'}`
     );
   }
 

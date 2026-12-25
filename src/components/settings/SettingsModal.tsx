@@ -135,11 +135,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
               <span>
                 <span className="block font-semibold text-[#18202C]">
-                  Lokalen Vite-Proxy verwenden (empfohlen)
+                  Lokalen Vite-Proxy verwenden {import.meta.env.DEV ? '(empfohlen)' : '(nur bei npm run dev)'}
                 </span>
                 <span className="mt-0.5 block text-slate-600">
                   Leitet Anfragen über <code className="font-mono">/api/ollama</code> an{' '}
                   <code className="font-mono">http://127.0.0.1:11434</code> weiter und vermeidet CORS-Probleme.
+                  {!import.meta.env.DEV && (
+                    <span className="mt-1 block font-medium text-amber-800">
+                      Hinweis: In diesem Produktions-Build (z. B. GitHub Pages / Preview) ist kein Vite-Proxy vorhanden — deaktiviere diese Option für die Direktverbindung.
+                    </span>
+                  )}
                 </span>
               </span>
             </label>

@@ -11,7 +11,7 @@ const KEYS = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ollamaBaseUrl: 'http://127.0.0.1:11434',
-  useProxy: true,
+  useProxy: import.meta.env.DEV,
   defaultModel: '',
   temperature: 0.4,
   customSystemPrompt: '',

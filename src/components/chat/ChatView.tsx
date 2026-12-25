@@ -131,9 +131,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
-            <span>
-              Keine Verbindung zu lokalem Ollama. Starte Ollama auf deinem Rechner (`ollama serve`) oder prüfe die Proxy-Einstellung.
-            </span>
+            <span>{modelsError}</span>
           </div>
           <button
             type="button"
