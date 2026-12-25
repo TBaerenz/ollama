@@ -4,6 +4,9 @@ import type {
   ImageAlignment,
   ImageSize,
   InfoBoxVariant,
+  LineSpacing,
+  TextAlign,
+  VerticalAlign,
   WorksheetBlock,
   WorksheetDocument,
   WritingStyle,
@@ -97,11 +100,55 @@ function normalizeWidth(w: unknown): BlockWidth {
   return w === 'half' ? 'half' : 'full';
 }
 
-function normalizeBlock(raw: unknown, existingImages: Map<string, string>): WorksheetBlock | null {
+function extractBaseStyles(obj: Record<string, unknown>, prev?: WorksheetBlock) {
+  const ta = obj.textAlign ?? prev?.textAlign;
+  const textAlign: TextAlign | undefined =
+    ta === 'left' || ta === 'center' || ta === 'right' || ta === 'justify' ? ta : undefined;
+  const va = obj.verticalAlign ?? prev?.verticalAlign;
+  const verticalAlign: VerticalAlign | undefined =
+    va === 'top' || va === 'middle' || va === 'bottom' ? va : undefined;
+  const ls = Number(obj.lineSpacing ?? prev?.lineSpacing);
+  const lineSpacing: LineSpacing | undefined =
+    ls === 1 || ls === 1.25 || ls === 1.5 || ls === 2 ? ls : undefined;
+  const minHeightPx =
+    typeof obj.minHeightPx === 'number' && obj.minHeightPx > 0
+      ? obj.minHeightPx
+      : prev?.minHeightPx;
+  const fontSizePx =
+    typeof obj.fontSizePx === 'number' && obj.fontSizePx >= 8 && obj.fontSizePx <= 48
+      ? obj.fontSizePx
+      : prev?.fontSizePx;
+  const textColor =
+    typeof obj.textColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(obj.textColor)
+      ? obj.textColor
+      : prev?.textColor;
+  const bgColor =
+    typeof obj.bgColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(obj.bgColor)
+      ? obj.bgColor
+      : prev?.bgColor;
+
+  return {
+    ...(minHeightPx ? { minHeightPx } : {}),
+    ...(textAlign ? { textAlign } : {}),
+    ...(verticalAlign ? { verticalAlign } : {}),
+    ...(lineSpacing ? { lineSpacing } : {}),
+    ...(fontSizePx ? { fontSizePx } : {}),
+    ...(textColor ? { textColor } : {}),
+    ...(bgColor ? { bgColor } : {}),
+  };
+}
+
+function normalizeBlock(
+  raw: unknown,
+  existingImages: Map<string, string>,
+  existingBlocksById: Map<string, WorksheetBlock>
+): WorksheetBlock | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : generateId('blk');
-  const width = normalizeWidth(obj.width);
+  const prevBlock = existingBlocksById.get(id);
+  const width = obj.width ? normalizeWidth(obj.width) : (prevBlock?.width ?? 'full');
+  const baseStyles = extractBaseStyles(obj, prevBlock);
   const type = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : '';
 
   switch (type) {
@@ -111,12 +158,14 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
       return {
         id,
         width,
+        ...baseStyles,
         type: 'heading',
         level,
         text: String(obj.text ?? obj.title ?? 'Überschrift'),
-        badge: obj.badge !== undefined && obj.badge !== null && String(obj.badge).trim() !== ''
-          ? String(obj.badge).trim()
-          : undefined,
+        badge:
+          obj.badge !== undefined && obj.badge !== null && String(obj.badge).trim() !== ''
+            ? String(obj.badge).trim()
+            : undefined,
       };
     }
 
@@ -127,6 +176,7 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
       return {
         id,
         width,
+        ...baseStyles,
         type: 'info_box',
         variant,
         title: String(obj.title ?? (variant === 'regel' ? 'Merksatz' : 'Hinweis')),
@@ -138,6 +188,7 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
       return {
         id,
         width,
+        ...baseStyles,
         type: 'text',
         content: String(obj.content ?? obj.text ?? ''),
       };
@@ -147,6 +198,7 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
       return {
         id,
         width,
+        ...baseStyles,
         type: 'fill_in_the_blank',
         instruction: obj.instruction ? String(obj.instruction) : undefined,
         text: String(obj.text ?? obj.content ?? ''),
@@ -170,6 +222,7 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
       return {
         id,
         width,
+        ...baseStyles,
         type: 'multiple_choice',
         question: String(obj.question ?? obj.text ?? 'Frage'),
         multiSelect: Boolean(obj.multiSelect),
@@ -190,6 +243,7 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
       return {
         id,
         width,
+        ...baseStyles,
         type: 'matching',
         instruction: obj.instruction ? String(obj.instruction) : undefined,
         pairs,
@@ -199,10 +253,11 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
     case 'writing_lines': {
       const s = String(obj.style ?? 'lines').toLowerCase();
       const style: WritingStyle = s === 'grid' || s === 'blank' ? s : 'lines';
-      const lineCount = Math.max(1, Math.min(20, Number(obj.lineCount) || 4));
+      const lineCount = Math.max(1, Math.min(28, Number(obj.lineCount) || 4));
       return {
         id,
         width,
+        ...baseStyles,
         type: 'writing_lines',
         instruction: String(obj.instruction ?? obj.prompt ?? 'Bearbeite die Aufgabe:'),
         style,
@@ -216,12 +271,24 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
       const rows = rawRows.map((row) =>
         Array.isArray(row) ? row.map((cell) => String(cell ?? '')) : [String(row ?? '')]
       );
+      const prevTable = prevBlock?.type === 'table' ? prevBlock : undefined;
+      const cellPaddingY =
+        typeof obj.cellPaddingY === 'number'
+          ? Math.max(2, Math.min(48, obj.cellPaddingY))
+          : prevTable?.cellPaddingY;
+      const cellStyles =
+        obj.cellStyles && typeof obj.cellStyles === 'object'
+          ? (obj.cellStyles as Record<string, never>)
+          : prevTable?.cellStyles;
       return {
         id,
         width,
+        ...baseStyles,
         type: 'table',
         hasHeaderRow: obj.hasHeaderRow !== false,
         rows: rows.length > 0 ? rows : [['', '']],
+        ...(cellPaddingY !== undefined ? { cellPaddingY } : {}),
+        ...(cellStyles ? { cellStyles } : {}),
       };
     }
 
@@ -237,22 +304,30 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
       if (!src.startsWith('data:image/') && !src.startsWith('blob:') && !src.startsWith('/')) {
         return null;
       }
+      const prevImg = prevBlock?.type === 'image' ? prevBlock : undefined;
       const sizeRaw = Number(obj.size);
       const size: ImageSize =
-        sizeRaw === 25 || sizeRaw === 50 || sizeRaw === 75 || sizeRaw === 100 ? sizeRaw : 75;
-      const alignRaw = String(obj.alignment ?? 'center');
+        Number.isFinite(sizeRaw) && sizeRaw >= 15 && sizeRaw <= 100
+          ? Math.round(sizeRaw)
+          : prevImg?.size ?? 75;
+      const alignRaw = String(obj.alignment ?? prevImg?.alignment ?? 'center');
       const alignment: ImageAlignment =
         alignRaw === 'left' || alignRaw === 'right' ? alignRaw : 'center';
+      const wrapRaw = String(obj.wrapMode ?? prevImg?.wrapMode ?? 'block');
+      const wrapMode =
+        wrapRaw === 'float-left' || wrapRaw === 'float-right' ? wrapRaw : 'block';
       return {
         id,
         width,
+        ...baseStyles,
         type: 'image',
         src,
         alt: String(obj.alt ?? 'Abbildung'),
         caption: obj.caption ? String(obj.caption) : undefined,
         size,
         alignment,
-        border: obj.border !== false,
+        wrapMode,
+        border: obj.border !== undefined ? Boolean(obj.border) : (prevImg?.border ?? true),
       };
     }
 
@@ -272,6 +347,7 @@ function normalizeBlock(raw: unknown, existingImages: Map<string, string>): Work
         return {
           id,
           width,
+          ...baseStyles,
           type: 'text',
           content: String(obj.content ?? obj.text ?? ''),
         };
@@ -311,8 +387,10 @@ export function parseWorksheetJson(
 
   const obj = parsed as Record<string, unknown>;
   const existingImages = new Map<string, string>();
+  const existingBlocksById = new Map<string, WorksheetBlock>();
   if (previousWorksheet) {
     for (const blk of previousWorksheet.blocks) {
+      existingBlocksById.set(blk.id, blk);
       if (blk.type === 'image') {
         existingImages.set(blk.id, blk.src);
       }
@@ -324,17 +402,31 @@ export function parseWorksheetJson(
     : {}) as Record<string, unknown>;
 
   const headerStyle: HeaderStyle = {
-    showName: rawHeader.showName !== false,
-    showDate: rawHeader.showDate !== false,
-    showClass: rawHeader.showClass !== false,
-    showScore: Boolean(rawHeader.showScore),
-    maxScore: rawHeader.maxScore ? Number(rawHeader.maxScore) : undefined,
+    showName:
+      rawHeader.showName !== undefined
+        ? rawHeader.showName !== false
+        : (previousWorksheet?.headerStyle.showName ?? true),
+    showDate:
+      rawHeader.showDate !== undefined
+        ? rawHeader.showDate !== false
+        : (previousWorksheet?.headerStyle.showDate ?? true),
+    showClass:
+      rawHeader.showClass !== undefined
+        ? rawHeader.showClass !== false
+        : (previousWorksheet?.headerStyle.showClass ?? true),
+    showScore:
+      rawHeader.showScore !== undefined
+        ? Boolean(rawHeader.showScore)
+        : (previousWorksheet?.headerStyle.showScore ?? false),
+    maxScore: rawHeader.maxScore
+      ? Number(rawHeader.maxScore)
+      : previousWorksheet?.headerStyle.maxScore,
   };
 
   const rawBlocks = Array.isArray(obj.blocks) ? obj.blocks : [];
   const blocks: WorksheetBlock[] = [];
   for (const b of rawBlocks) {
-    const normalized = normalizeBlock(b, existingImages);
+    const normalized = normalizeBlock(b, existingImages, existingBlocksById);
     if (normalized) blocks.push(normalized);
   }
 
@@ -351,6 +443,8 @@ export function parseWorksheetJson(
     headerStyle,
     font: previousWorksheet?.font ?? 'sans',
     fontSize: previousWorksheet?.fontSize ?? 11,
+    pageMargins: previousWorksheet?.pageMargins,
+    folderId: previousWorksheet?.folderId,
     blocks,
   };
 

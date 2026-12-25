@@ -9,13 +9,19 @@ import {
   MessageSquarePlus,
   Trash2,
 } from 'lucide-react';
-import type { WorksheetBlock, WorksheetViewMode } from '../../types/worksheet';
-import { BlockRenderer } from './BlockRenderer';
+import type { ImageBlock, WorksheetBlock, WorksheetViewMode } from '../../types/worksheet';
+import { BlockRenderer, type ActiveInputSetter } from './BlockRenderer';
 
 interface SortableBlockProps {
   block: WorksheetBlock;
   mode: WorksheetViewMode;
   zoom: number;
+  isSelected: boolean;
+  onSelectBlock: (id: string) => void;
+  onRegisterInput: (
+    el: HTMLInputElement | HTMLTextAreaElement | null,
+    setter: ActiveInputSetter | null
+  ) => void;
   onChange: (updated: WorksheetBlock) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
@@ -27,6 +33,9 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
   block,
   mode,
   zoom,
+  isSelected,
+  onSelectBlock,
+  onRegisterInput,
   onChange,
   onDuplicate,
   onDelete,
@@ -45,14 +54,23 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
   const [resizeHint, setResizeHint] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
+  const isImage = block.type === 'image';
+  const wrapMode = isImage ? ((block as ImageBlock).wrapMode ?? 'block') : 'block';
+  const isFloated = isImage && (wrapMode === 'float-left' || wrapMode === 'float-right');
+  const isHalf = !isFloated && block.width === 'half' && block.type !== 'divider';
+  const isResizable = block.type !== 'divider' && block.type !== 'heading' && !isImage;
+
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
     zIndex: isDragging ? 40 : undefined,
+    ...(isFloated
+      ? {
+          float: wrapMode === 'float-left' ? 'left' : 'right',
+          width: `${Math.max(15, Math.min(75, (block as ImageBlock).size))}%`,
+        }
+      : undefined),
   };
-
-  const isHalf = block.width === 'half' && block.type !== 'divider';
-  const isResizable = block.type !== 'divider' && block.type !== 'heading';
 
   const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -64,10 +82,8 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
       ? contentRef.current.getBoundingClientRect().height / scale
       : 80;
 
-    // Snapshot initial values per block type so resize feels fluid and natural
     const initialLineCount = block.type === 'writing_lines' ? block.lineCount : 0;
     const initialCellPadY = block.type === 'table' ? (block.cellPaddingY ?? 6) : 0;
-    const initialImageSize = block.type === 'image' ? block.size : 0;
     const initialMinHeight = block.minHeightPx ?? Math.round(startHeight);
 
     const onMove = (moveEvent: PointerEvent) => {
@@ -92,10 +108,6 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
         const nextPadY = Math.max(4, Math.min(44, Math.round(initialCellPadY + deltaPad)));
         onChange({ ...block, cellPaddingY: nextPadY });
         setResizeHint(`Zellenabstand ${nextPadY} px`);
-      } else if (block.type === 'image') {
-        const nextSize = Math.max(20, Math.min(100, Math.round(initialImageSize + deltaY / 3)));
-        onChange({ ...block, size: nextSize });
-        setResizeHint(`Bildgröße ${nextSize}%`);
       } else {
         const nextMinH = Math.max(36, Math.min(650, Math.round(initialMinHeight + deltaY)));
         onChange({ ...block, minHeightPx: nextMinH });
@@ -120,31 +132,51 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
       ref={setNodeRef}
       style={style}
       data-block-id={block.id}
+      onClick={() => onSelectBlock(block.id)}
       className={`worksheet-block group relative rounded-lg transition-colors ${
-        isHalf ? 'col-span-1' : 'col-span-2'
+        isFloated
+          ? wrapMode === 'float-left'
+            ? 'mr-4 mb-2'
+            : 'ml-4 mb-2'
+          : isHalf
+          ? 'w-[calc(50%-0.625rem)]'
+          : 'w-full'
       } ${
         isDragging
           ? 'bg-white shadow-lg ring-2 ring-[#1D4E89]/40 opacity-95'
+          : isSelected
+          ? 'ring-1 ring-[#1D4E89]/45'
           : 'hover:ring-1 hover:ring-slate-300/80'
       }`}
     >
-      {/* Drag handle on the left (hidden on print) */}
+      {/* Drag handle on the left (always outside the content so it never covers images/text) */}
       <button
         type="button"
         {...attributes}
         {...listeners}
         title="Baustein verschieben"
-        className="no-print absolute -left-7 top-1 flex h-7 w-6 cursor-grab items-center justify-center rounded text-slate-300 opacity-0 transition-opacity hover:bg-slate-200/70 hover:text-slate-700 group-hover:opacity-100 focus-visible:opacity-100 active:cursor-grabbing"
+        className="no-print absolute -left-7 top-1 z-20 flex h-7 w-6 cursor-grab items-center justify-center rounded text-slate-300 opacity-0 transition-opacity hover:bg-slate-200/70 hover:text-slate-700 group-hover:opacity-100 focus-visible:opacity-100 active:cursor-grabbing"
       >
         <GripVertical className="h-4 w-4" />
       </button>
 
-      {/* Action toolbar on the right (hidden on print) */}
-      <div className="no-print absolute -top-3 right-1 z-10 flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1 py-0.5 opacity-0 shadow-xs transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-        {block.type !== 'divider' && (
+      {/* Action bar cleanly positioned above the block (never blocking image corners or text) */}
+      <div
+        className={`no-print absolute right-0 z-20 flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-1 py-0.5 shadow-sm transition-opacity ${
+          isImage ? '-top-8' : '-top-7'
+        } ${
+          isSelected
+            ? 'opacity-100'
+            : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
+        }`}
+      >
+        {block.type !== 'divider' && !isFloated && (
           <button
             type="button"
-            onClick={() => onToggleWidth(block.id)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleWidth(block.id);
+            }}
             title={isHalf ? 'Volle Breite' : 'Halbe Breite (2-spaltig)'}
             className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-[#1D4E89]"
           >
@@ -153,15 +185,22 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
         )}
         <button
           type="button"
-          onClick={() => onReviseWithAI(block)}
-          title="Mit KI überarbeiten"
-          className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-[#1D4E89]"
+          onClick={(e) => {
+            e.stopPropagation();
+            onReviseWithAI(block);
+          }}
+          title="Nur dieses Element mit KI überarbeiten"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-medium text-slate-600 hover:bg-[#1D4E89]/10 hover:text-[#1D4E89]"
         >
           <MessageSquarePlus className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">KI</span>
         </button>
         <button
           type="button"
-          onClick={() => onDuplicate(block.id)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDuplicate(block.id);
+          }}
           title="Duplizieren"
           className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-[#18202C]"
         >
@@ -169,7 +208,10 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => onDelete(block.id)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(block.id);
+          }}
           title="Löschen"
           className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-600"
         >
@@ -191,10 +233,19 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
             : undefined
         }
       >
-        <BlockRenderer block={block} mode={mode} editable onChange={onChange} />
+        <BlockRenderer
+          block={block}
+          mode={mode}
+          editable
+          isSelected={isSelected}
+          zoom={zoom}
+          onSelectBlock={onSelectBlock}
+          onRegisterInput={onRegisterInput}
+          onChange={onChange}
+        />
       </div>
 
-      {/* Bottom drag-to-resize handle (hidden on print) */}
+      {/* Bottom drag-to-resize handle for non-image blocks */}
       {isResizable && (
         <div
           role="separator"
@@ -204,8 +255,6 @@ export const SortableBlock: React.FC<SortableBlockProps> = ({
               ? 'Ziehen, um Zeilenanzahl / Höhe anzupassen'
               : block.type === 'table'
               ? 'Ziehen, um Zellenhöhe anzupassen'
-              : block.type === 'image'
-              ? 'Ziehen, um Bildgröße anzupassen'
               : 'Ziehen, um Höhe anzupassen'
           }
           onPointerDown={handleResizePointerDown}

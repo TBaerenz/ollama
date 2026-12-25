@@ -36,6 +36,7 @@ import { generateId } from './utils/id';
 import { Sidebar } from './components/chat/Sidebar';
 import { ChatView } from './components/chat/ChatView';
 import { WorksheetStudio } from './components/worksheet/WorksheetStudio';
+import { WorksheetDiffModal } from './components/worksheet/WorksheetDiffModal';
 import { createEmptyWorksheet, getBlockTypeLabel } from './components/worksheet/defaultBlocks';
 import {
   checkFolderHasBackup,
@@ -83,6 +84,14 @@ export const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<WorksheetViewMode>('student');
   const [isStreaming, setIsStreaming] = useState(false);
   const [reviseBlock, setReviseBlock] = useState<WorksheetBlock | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [diffModalState, setDiffModalState] = useState<{
+    messageId: string;
+    before: WorksheetDocument;
+    after: WorksheetDocument;
+    revisedBlockId?: string;
+  } | null>(null);
+  const [recentAiChangeMsgId, setRecentAiChangeMsgId] = useState<string | null>(null);
   const [diskSync, setDiskSync] = useState<DiskSyncUiState>({
     folderName: null,
     permission: 'none',
@@ -96,6 +105,11 @@ export const App: React.FC = () => {
   const folderHandleRef = useRef<DirectoryHandleLike | null>(null);
   const syncInFlightRef = useRef(false);
   const syncQueuedRef = useRef(false);
+  const worksheetsRef = useRef<WorksheetDocument[]>(worksheets);
+  worksheetsRef.current = worksheets;
+  const undoStacksRef = useRef<Record<string, WorksheetDocument[]>>({});
+  const redoStacksRef = useRef<Record<string, WorksheetDocument[]>>({});
+  const lastHistoryPushRef = useRef<Record<string, number>>({});
   const latestPayloadRef = useRef({ chats, worksheets, folders, settings });
   latestPayloadRef.current = { chats, worksheets, folders, settings };
 
@@ -434,15 +448,81 @@ export const App: React.FC = () => {
 
   const modelHasVision = useMemo(() => supportsVision(currentModelObj), [currentModelObj]);
 
+  const pushUndoSnapshot = useCallback((ws: WorksheetDocument, force = false) => {
+    const now = Date.now();
+    const lastPush = lastHistoryPushRef.current[ws.id] ?? 0;
+    if (!force && now - lastPush < 600) return;
+
+    const stack = undoStacksRef.current[ws.id] ?? [];
+    undoStacksRef.current[ws.id] = [...stack.slice(-39), structuredClone(ws)];
+    redoStacksRef.current[ws.id] = [];
+    lastHistoryPushRef.current[ws.id] = now;
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
   const updateActiveWorksheet = useCallback(
-    (updater: (ws: WorksheetDocument) => WorksheetDocument) => {
+    (updater: (ws: WorksheetDocument) => WorksheetDocument, options?: { skipHistory?: boolean }) => {
       if (!activeWorksheetId) return;
       setWorksheets((prev) =>
-        prev.map((ws) => (ws.id === activeWorksheetId ? updater(ws) : ws))
+        prev.map((ws) => {
+          if (ws.id !== activeWorksheetId) return ws;
+          const next = updater(ws);
+          if (next === ws) return ws;
+          if (!options?.skipHistory) {
+            pushUndoSnapshot(ws, false);
+          }
+          return next;
+        })
       );
     },
-    [activeWorksheetId]
+    [activeWorksheetId, pushUndoSnapshot]
   );
+
+  const canUndo = useMemo(() => {
+    if (!activeWorksheetId) return false;
+    void historyVersion;
+    return (undoStacksRef.current[activeWorksheetId]?.length ?? 0) > 0;
+  }, [activeWorksheetId, historyVersion]);
+
+  const canRedo = useMemo(() => {
+    if (!activeWorksheetId) return false;
+    void historyVersion;
+    return (redoStacksRef.current[activeWorksheetId]?.length ?? 0) > 0;
+  }, [activeWorksheetId, historyVersion]);
+
+  const handleUndoWorksheet = useCallback(() => {
+    if (!activeWorksheetId) return;
+    const stack = undoStacksRef.current[activeWorksheetId];
+    if (!stack || stack.length === 0) return;
+    const current = worksheetsRef.current.find((w) => w.id === activeWorksheetId);
+    const previous = stack[stack.length - 1];
+    undoStacksRef.current[activeWorksheetId] = stack.slice(0, -1);
+    if (current) {
+      const rStack = redoStacksRef.current[activeWorksheetId] ?? [];
+      redoStacksRef.current[activeWorksheetId] = [...rStack.slice(-39), structuredClone(current)];
+    }
+    setWorksheets((prev) =>
+      prev.map((w) => (w.id === activeWorksheetId ? previous : w))
+    );
+    setHistoryVersion((v) => v + 1);
+  }, [activeWorksheetId]);
+
+  const handleRedoWorksheet = useCallback(() => {
+    if (!activeWorksheetId) return;
+    const rStack = redoStacksRef.current[activeWorksheetId];
+    if (!rStack || rStack.length === 0) return;
+    const current = worksheetsRef.current.find((w) => w.id === activeWorksheetId);
+    const nextDoc = rStack[rStack.length - 1];
+    redoStacksRef.current[activeWorksheetId] = rStack.slice(0, -1);
+    if (current) {
+      const uStack = undoStacksRef.current[activeWorksheetId] ?? [];
+      undoStacksRef.current[activeWorksheetId] = [...uStack.slice(-39), structuredClone(current)];
+    }
+    setWorksheets((prev) =>
+      prev.map((w) => (w.id === activeWorksheetId ? nextDoc : w))
+    );
+    setHistoryVersion((v) => v + 1);
+  }, [activeWorksheetId]);
 
   const handleNewChat = () => {
     if (isStreaming) {
@@ -646,7 +726,14 @@ export const App: React.FC = () => {
       )
     );
 
-    const targetWorksheet = isStudioOpen ? activeWorksheet : null;
+    // Always read the absolute freshest worksheet state from ref so recent edits are never lost
+    const freshestActiveWorksheet = activeWorksheetId
+      ? worksheetsRef.current.find((w) => w.id === activeWorksheetId) ?? null
+      : null;
+    const targetWorksheet =
+      (isStudioOpen || reviseBlock) && freshestActiveWorksheet
+        ? structuredClone(freshestActiveWorksheet)
+        : null;
     const targetReviseBlockId = reviseBlock?.id ?? null;
     const apiMessages = buildApiMessages(
       updatedHistory,
@@ -700,6 +787,9 @@ export const App: React.FC = () => {
       let linkedWorksheetId: string | undefined;
       let worksheetError: string | undefined;
       let rawWorksheetJson: string | undefined;
+      let previousSnapshot: WorksheetDocument | undefined;
+      let updatedSnapshot: WorksheetDocument | undefined;
+      let appliedRevisedBlockId: string | undefined;
 
       if (finalSplit.hasOpenTag && finalSplit.rawJson !== null) {
         rawWorksheetJson = finalSplit.rawJson;
@@ -707,15 +797,67 @@ export const App: React.FC = () => {
           worksheetError =
             'Die Antwort wurde beendet, bevor der </WORKSHEET_JSON>-Tag geschlossen wurde. Versuche es erneut oder wähle ein größeres Modell.';
         } else {
-          const parsed = parseWorksheetJson(finalSplit.rawJson, targetWorksheet);
+          // Use the absolute latest version from disk/state right before merging AI changes
+          const latestCurrent = targetWorksheet
+            ? worksheetsRef.current.find((w) => w.id === targetWorksheet.id) ?? targetWorksheet
+            : null;
+          const parsed = parseWorksheetJson(finalSplit.rawJson, latestCurrent);
+
           if (parsed.document) {
-            const doc = parsed.document;
-            linkedWorksheetId = doc.id;
+            let finalDoc = parsed.document;
+
+            // Strict single-block merge safeguard: ONLY replace the targeted block, never wipe out anything else!
+            if (targetReviseBlockId && latestCurrent) {
+              const targetIdx = latestCurrent.blocks.findIndex(
+                (b) => b.id === targetReviseBlockId
+              );
+              const originalBlock = targetIdx >= 0 ? latestCurrent.blocks[targetIdx] : null;
+              let revisedBlock = finalDoc.blocks.find((b) => b.id === targetReviseBlockId);
+              if (!revisedBlock && finalDoc.blocks.length === 1) {
+                revisedBlock = { ...finalDoc.blocks[0], id: targetReviseBlockId };
+              } else if (!revisedBlock && originalBlock && targetIdx < finalDoc.blocks.length) {
+                const candidate = finalDoc.blocks[targetIdx];
+                if (candidate && candidate.type === originalBlock.type) {
+                  revisedBlock = { ...candidate, id: targetReviseBlockId };
+                }
+              }
+
+              if (revisedBlock && originalBlock) {
+                finalDoc = {
+                  ...latestCurrent,
+                  dateUpdated: new Date().toISOString(),
+                  blocks: latestCurrent.blocks.map((b) =>
+                    b.id === targetReviseBlockId
+                      ? {
+                          ...revisedBlock!,
+                          id: originalBlock.id,
+                          width: revisedBlock!.width ?? originalBlock.width,
+                          textAlign: revisedBlock!.textAlign ?? originalBlock.textAlign,
+                          verticalAlign: revisedBlock!.verticalAlign ?? originalBlock.verticalAlign,
+                          lineSpacing: revisedBlock!.lineSpacing ?? originalBlock.lineSpacing,
+                          textColor: revisedBlock!.textColor ?? originalBlock.textColor,
+                          bgColor: revisedBlock!.bgColor ?? originalBlock.bgColor,
+                        }
+                      : b
+                  ),
+                };
+                appliedRevisedBlockId = targetReviseBlockId;
+              }
+            }
+
+            if (latestCurrent) {
+              previousSnapshot = structuredClone(latestCurrent);
+              updatedSnapshot = structuredClone(finalDoc);
+              pushUndoSnapshot(latestCurrent, true);
+              setRecentAiChangeMsgId(assistantMsgId);
+            }
+
+            linkedWorksheetId = finalDoc.id;
             setWorksheets((prev) => {
-              const exists = prev.some((w) => w.id === doc.id);
-              return exists ? prev.map((w) => (w.id === doc.id ? doc : w)) : [doc, ...prev];
+              const exists = prev.some((w) => w.id === finalDoc.id);
+              return exists ? prev.map((w) => (w.id === finalDoc.id ? finalDoc : w)) : [finalDoc, ...prev];
             });
-            setActiveWorksheetId(doc.id);
+            setActiveWorksheetId(finalDoc.id);
             setIsStudioOpen(true);
             setReviseBlock(null);
           } else {
@@ -741,6 +883,9 @@ export const App: React.FC = () => {
                         worksheetId: linkedWorksheetId,
                         worksheetError,
                         rawWorksheetJson,
+                        previousWorksheet: previousSnapshot,
+                        updatedWorksheetSnapshot: updatedSnapshot,
+                        revisedBlockId: appliedRevisedBlockId,
                       }
                     : m
                 ),
@@ -959,6 +1104,34 @@ export const App: React.FC = () => {
             }}
             onRetryWorksheet={handleRetryWorksheet}
             onInsertImageToWorksheet={handleInsertImageToWorksheet}
+            onOpenDiff={(msg) => {
+              if (!msg.previousWorksheet || !msg.updatedWorksheetSnapshot) return;
+              setDiffModalState({
+                messageId: msg.id,
+                before: msg.previousWorksheet,
+                after: msg.updatedWorksheetSnapshot,
+                revisedBlockId: msg.revisedBlockId,
+              });
+            }}
+            onUndoAiChange={(msg) => {
+              if (!msg.previousWorksheet) return;
+              const current = worksheetsRef.current.find((w) => w.id === msg.previousWorksheet!.id);
+              if (current) pushUndoSnapshot(current, true);
+              const restored = structuredClone(msg.previousWorksheet);
+              setWorksheets((prev) =>
+                prev.map((w) => (w.id === restored.id ? restored : w))
+              );
+              setActiveWorksheetId(restored.id);
+              setChats((prev) =>
+                prev.map((c) => ({
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === msg.id ? { ...m, aiReverted: true } : m
+                  ),
+                }))
+              );
+              if (recentAiChangeMsgId === msg.id) setRecentAiChangeMsgId(null);
+            }}
             modelSupportsVision={modelHasVision}
             selectedModel={selectedModel}
             modelsError={modelsError}
@@ -981,6 +1154,10 @@ export const App: React.FC = () => {
             viewMode={viewMode}
             onChangeViewMode={setViewMode}
             onUpdateWorksheet={updateActiveWorksheet}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={handleUndoWorksheet}
+            onRedo={handleRedoWorksheet}
             zoom={settings.worksheetZoom}
             onChangeZoom={(z) => setSettings((prev) => ({ ...prev, worksheetZoom: z }))}
             showMargins={settings.showMargins}
@@ -999,9 +1176,95 @@ export const App: React.FC = () => {
               setReviseBlock(block);
               setWorksheetMode(true);
             }}
+            recentAiChange={(() => {
+              if (!recentAiChangeMsgId || !activeChat) return null;
+              const msg = activeChat.messages.find((m) => m.id === recentAiChangeMsgId);
+              if (!msg || !msg.previousWorksheet || !msg.updatedWorksheetSnapshot || msg.aiReverted) {
+                return null;
+              }
+              return {
+                messageId: msg.id,
+                label: msg.revisedBlockId
+                  ? `KI hat Element „${msg.revisedBlockId}“ überarbeitet (alle anderen unverändert).`
+                  : 'KI hat das Arbeitsblatt aktualisiert.',
+                onOpenDiff: () =>
+                  setDiffModalState({
+                    messageId: msg.id,
+                    before: msg.previousWorksheet!,
+                    after: msg.updatedWorksheetSnapshot!,
+                    revisedBlockId: msg.revisedBlockId,
+                  }),
+                onUndoAi: () => {
+                  const current = worksheetsRef.current.find(
+                    (w) => w.id === msg.previousWorksheet!.id
+                  );
+                  if (current) pushUndoSnapshot(current, true);
+                  const restored = structuredClone(msg.previousWorksheet!);
+                  setWorksheets((prev) =>
+                    prev.map((w) => (w.id === restored.id ? restored : w))
+                  );
+                  setChats((prev) =>
+                    prev.map((c) => ({
+                      ...c,
+                      messages: c.messages.map((m) =>
+                        m.id === msg.id ? { ...m, aiReverted: true } : m
+                      ),
+                    }))
+                  );
+                  setRecentAiChangeMsgId(null);
+                },
+                onDismiss: () => setRecentAiChangeMsgId(null),
+              };
+            })()}
           />
         )}
       </main>
+
+      <WorksheetDiffModal
+        isOpen={Boolean(diffModalState)}
+        before={diffModalState?.before ?? null}
+        after={diffModalState?.after ?? null}
+        revisedBlockId={diffModalState?.revisedBlockId}
+        onClose={() => setDiffModalState(null)}
+        onApplyMerged={(merged) => {
+          const current = worksheetsRef.current.find((w) => w.id === merged.id);
+          if (current) pushUndoSnapshot(current, true);
+          setWorksheets((prev) =>
+            prev.map((w) => (w.id === merged.id ? merged : w))
+          );
+          if (diffModalState) {
+            setChats((prev) =>
+              prev.map((c) => ({
+                ...c,
+                messages: c.messages.map((m) =>
+                  m.id === diffModalState.messageId ? { ...m, aiReverted: false } : m
+                ),
+              }))
+            );
+          }
+          setDiffModalState(null);
+          setRecentAiChangeMsgId(null);
+        }}
+        onRevertAll={() => {
+          if (!diffModalState) return;
+          const restored = structuredClone(diffModalState.before);
+          const current = worksheetsRef.current.find((w) => w.id === restored.id);
+          if (current) pushUndoSnapshot(current, true);
+          setWorksheets((prev) =>
+            prev.map((w) => (w.id === restored.id ? restored : w))
+          );
+          setChats((prev) =>
+            prev.map((c) => ({
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === diffModalState.messageId ? { ...m, aiReverted: true } : m
+              ),
+            }))
+          );
+          setDiffModalState(null);
+          setRecentAiChangeMsgId(null);
+        }}
+      />
 
       <SettingsModal
         isOpen={isSettingsOpen}

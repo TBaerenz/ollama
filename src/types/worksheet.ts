@@ -1,10 +1,18 @@
 export type BlockWidth = 'full' | 'half';
 
+export type TextAlign = 'left' | 'center' | 'right' | 'justify';
+
+export type VerticalAlign = 'top' | 'middle' | 'bottom';
+
+export type LineSpacing = 1 | 1.25 | 1.5 | 2;
+
 export type InfoBoxVariant = 'hinweis' | 'regel' | 'wortschatz' | 'warnung';
 
 export type WritingStyle = 'lines' | 'grid' | 'blank';
 
 export type ImageAlignment = 'left' | 'center' | 'right';
+
+export type ImageWrapMode = 'block' | 'float-left' | 'float-right';
 
 export type ImageSize = number;
 
@@ -36,6 +44,18 @@ export interface BaseBlock {
   width?: BlockWidth;
   /** Optional drag-resized minimum height in pixels */
   minHeightPx?: number;
+  /** Horizontal text alignment for the block */
+  textAlign?: TextAlign;
+  /** Vertical alignment (applies when minHeightPx or inside boxes) */
+  verticalAlign?: VerticalAlign;
+  /** Line height multiplier */
+  lineSpacing?: LineSpacing;
+  /** Optional block-level font size override in px */
+  fontSizePx?: number;
+  /** Optional block-level text color (hex) */
+  textColor?: string;
+  /** Optional block-level background highlight (hex) */
+  bgColor?: string;
 }
 
 export interface HeadingBlock extends BaseBlock {
@@ -98,12 +118,22 @@ export interface WritingLinesBlock extends BaseBlock {
   sampleSolution?: string;
 }
 
+export interface TableCellStyle {
+  align?: TextAlign;
+  verticalAlign?: VerticalAlign;
+  bgColor?: string;
+  textColor?: string;
+  bold?: boolean;
+}
+
 export interface TableBlock extends BaseBlock {
   type: 'table';
   hasHeaderRow: boolean;
   rows: string[][];
   /** Vertical padding inside each table cell in px (drag-resizable) */
   cellPaddingY?: number;
+  /** Optional per-cell styling keyed by "rowIndex:colIndex" */
+  cellStyles?: Record<string, TableCellStyle>;
 }
 
 export interface ImageBlock extends BaseBlock {
@@ -114,6 +144,8 @@ export interface ImageBlock extends BaseBlock {
   size: ImageSize;
   alignment: ImageAlignment;
   border: boolean;
+  /** Standard block layout or text wrapping around image */
+  wrapMode?: ImageWrapMode;
 }
 
 export interface DividerBlock extends BaseBlock {

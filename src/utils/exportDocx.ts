@@ -3,6 +3,8 @@ import {
   BorderStyle,
   Document,
   HeadingLevel,
+  HorizontalPositionAlign,
+  HorizontalPositionRelativeFrom,
   ImageRun,
   MultiplePagesType,
   Packer,
@@ -13,6 +15,11 @@ import {
   TableCell,
   TableRow,
   TextRun,
+  TextWrappingSide,
+  TextWrappingType,
+  UnderlineType,
+  VerticalAlign as DocxVerticalAlign,
+  VerticalPositionRelativeFrom,
   WidthType,
 } from 'docx';
 import { saveAs } from 'file-saver';
@@ -22,6 +29,7 @@ import type {
   MatchingBlock,
   MultipleChoiceBlock,
   TableBlock,
+  TextAlign,
   WorksheetBlock,
   WorksheetDocument,
   WorksheetViewMode,
@@ -29,6 +37,7 @@ import type {
 } from '../types/worksheet';
 import { seededShuffle } from './id';
 import { extractBlanks } from './worksheetParser';
+import { tokenizeInlineFormatting } from './inlineFormat';
 
 const FONT_MAP = {
   sans: 'Calibri',
@@ -43,61 +52,112 @@ const VARIANT_COLORS: Record<InfoBoxBlock['variant'], { fill: string; border: st
   warnung: { fill: 'FFFBEB', border: 'B45309', titleColor: 'B45309', label: 'Wichtig' },
 };
 
-/** Parses inline **bold** and *italic* into Word TextRuns */
-function parseInlineFormatting(text: string, font: string, sizeHalfPt: number, baseColor = '18202C'): TextRun[] {
-  const runs: TextRun[] = [];
-  const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
+function mapTextAlign(align?: TextAlign) {
+  switch (align) {
+    case 'center':
+      return AlignmentType.CENTER;
+    case 'right':
+      return AlignmentType.RIGHT;
+    case 'justify':
+      return AlignmentType.JUSTIFIED;
+    default:
+      return AlignmentType.LEFT;
+  }
+}
 
-  while ((match = tokenRegex.exec(text)) !== null) {
-    if (match.index > lastIdx) {
-      runs.push(
-        new TextRun({
-          text: text.slice(lastIdx, match.index),
-          font,
-          size: sizeHalfPt,
-          color: baseColor,
-        })
-      );
-    }
-    const token = match[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
-      runs.push(
-        new TextRun({
-          text: token.slice(2, -2),
-          bold: true,
-          font,
-          size: sizeHalfPt,
-          color: baseColor,
-        })
-      );
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      runs.push(
-        new TextRun({
-          text: token.slice(1, -1),
+/** Parses safe inline formatting markers into Word TextRuns */
+function parseInlineFormatting(
+  text: string,
+  font: string,
+  sizeHalfPt: number,
+  baseColor = '18202C',
+  baseBold = false
+): TextRun[] {
+  const tokens = tokenizeInlineFormatting(text);
+  if (tokens.length === 0) {
+    return [new TextRun({ text: '', font, size: sizeHalfPt, color: baseColor, bold: baseBold })];
+  }
+
+  return tokens.map((token) => {
+    switch (token.type) {
+      case 'bold':
+        return new TextRun({ text: token.value, bold: true, font, size: sizeHalfPt, color: baseColor });
+      case 'italic':
+        return new TextRun({
+          text: token.value,
           italics: true,
+          bold: baseBold,
           font,
           size: sizeHalfPt,
           color: baseColor,
-        })
-      );
+        });
+      case 'underline':
+        return new TextRun({
+          text: token.value,
+          underline: { type: UnderlineType.SINGLE },
+          bold: baseBold,
+          font,
+          size: sizeHalfPt,
+          color: baseColor,
+        });
+      case 'strike':
+        return new TextRun({
+          text: token.value,
+          strike: true,
+          bold: baseBold,
+          font,
+          size: sizeHalfPt,
+          color: baseColor,
+        });
+      case 'sup':
+        return new TextRun({
+          text: token.value,
+          superScript: true,
+          bold: baseBold,
+          font,
+          size: sizeHalfPt,
+          color: baseColor,
+        });
+      case 'sub':
+        return new TextRun({
+          text: token.value,
+          subScript: true,
+          bold: baseBold,
+          font,
+          size: sizeHalfPt,
+          color: baseColor,
+        });
+      case 'highlight':
+        return new TextRun({
+          text: token.value,
+          bold: baseBold,
+          font,
+          size: sizeHalfPt,
+          color: baseColor,
+          shading: {
+            fill: (token.color ?? '#FEF08A').replace('#', ''),
+            type: ShadingType.CLEAR,
+            color: 'auto',
+          },
+        });
+      case 'color':
+        return new TextRun({
+          text: token.value,
+          bold: baseBold,
+          font,
+          size: sizeHalfPt,
+          color: token.color.replace('#', ''),
+        });
+      default:
+        return new TextRun({
+          text: token.value,
+          bold: baseBold,
+          font,
+          size: sizeHalfPt,
+          color: baseColor,
+        });
     }
-    lastIdx = match.index + token.length;
-  }
-
-  if (lastIdx < text.length) {
-    runs.push(
-      new TextRun({
-        text: text.slice(lastIdx),
-        font,
-        size: sizeHalfPt,
-        color: baseColor,
-      })
-    );
-  }
-
-  return runs.length > 0 ? runs : [new TextRun({ text: '', font, size: sizeHalfPt, color: baseColor })];
+  });
 }
 
 function buildHeaderParagraphs(doc: WorksheetDocument, mode: WorksheetViewMode, font: string, baseSize: number): (Paragraph | Table)[] {
@@ -714,27 +774,34 @@ function buildTable(block: TableBlock, font: string, baseSize: number): (Paragra
     return new TableRow({
       tableHeader: isHeader,
       cantSplit: true,
-      children: row.map(
-        (cellText) =>
-          new TableCell({
-            shading: isHeader ? { fill: 'F1F5F9', type: ShadingType.CLEAR, color: 'auto' } : undefined,
-            borders: cellBorder,
-            margins: { top: vMargin, bottom: vMargin, left: 110, right: 110 },
-            children: [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: cellText,
-                    bold: isHeader,
-                    font,
-                    size: baseSize - 1,
-                    color: '18202C',
-                  }),
-                ],
-              }),
-            ],
-          })
-      ),
+      children: row.map((cellText, colIdx) => {
+        const cStyle = block.cellStyles?.[`${rowIdx}:${colIdx}`];
+        const fill = cStyle?.bgColor
+          ? cStyle.bgColor.replace('#', '')
+          : isHeader
+          ? 'F1F5F9'
+          : undefined;
+        const vAlign =
+          cStyle?.verticalAlign === 'middle'
+            ? DocxVerticalAlign.CENTER
+            : cStyle?.verticalAlign === 'bottom'
+            ? DocxVerticalAlign.BOTTOM
+            : DocxVerticalAlign.TOP;
+        const color = (cStyle?.textColor ?? block.textColor ?? '18202C').replace('#', '');
+        const bold = cStyle?.bold ?? isHeader;
+        return new TableCell({
+          verticalAlign: vAlign,
+          shading: fill ? { fill, type: ShadingType.CLEAR, color: 'auto' } : undefined,
+          borders: cellBorder,
+          margins: { top: vMargin, bottom: vMargin, left: 110, right: 110 },
+          children: [
+            new Paragraph({
+              alignment: mapTextAlign(cStyle?.align ?? block.textAlign),
+              children: parseInlineFormatting(cellText, font, baseSize - 1, color, bold),
+            }),
+          ],
+        });
+      }),
     });
   });
 
@@ -835,17 +902,18 @@ async function buildBlockElements(
         );
       }
       children.push(
-        new TextRun({
-          text: block.text,
-          bold: true,
-          color: '18202C',
+        ...parseInlineFormatting(
+          block.text,
           font,
-          size: baseSize + sizeDelta,
-        })
+          baseSize + sizeDelta,
+          (block.textColor ?? '18202C').replace('#', ''),
+          true
+        )
       );
       return [
         new Paragraph({
           heading: headingLevel,
+          alignment: mapTextAlign(block.textAlign),
           keepNext: true,
           spacing: { before: 180, after: 80 },
           children,
@@ -858,11 +926,17 @@ async function buildBlockElements(
 
     case 'text': {
       const lines = block.content.split('\n');
+      const lineTwips = Math.round((block.lineSpacing ?? 1.25) * 240);
+      const baseColor = (block.textColor ?? '18202C').replace('#', '');
       return lines.map(
         (line) =>
           new Paragraph({
-            spacing: { after: 90, line: 280 },
-            children: parseInlineFormatting(line, font, baseSize),
+            alignment: mapTextAlign(block.textAlign),
+            shading: block.bgColor
+              ? { fill: block.bgColor.replace('#', ''), type: ShadingType.CLEAR, color: 'auto' }
+              : undefined,
+            spacing: { after: 90, line: lineTwips },
+            children: parseInlineFormatting(line, font, baseSize, baseColor),
           })
       );
     }
@@ -885,15 +959,17 @@ async function buildBlockElements(
     case 'image': {
       const prepared = await prepareImageForDocx(block.src, block.size);
       if (!prepared) return [];
+      const wrapMode = block.wrapMode ?? 'block';
       const align =
         block.alignment === 'left'
           ? AlignmentType.LEFT
           : block.alignment === 'right'
           ? AlignmentType.RIGHT
           : AlignmentType.CENTER;
+      const isFloating = wrapMode === 'float-left' || wrapMode === 'float-right';
       const items: Paragraph[] = [
         new Paragraph({
-          alignment: align,
+          alignment: isFloating ? AlignmentType.LEFT : align,
           spacing: { before: 80, after: block.caption ? 40 : 120 },
           children: [
             new ImageRun({
@@ -903,6 +979,35 @@ async function buildBlockElements(
                 width: prepared.width,
                 height: prepared.height,
               },
+              ...(isFloating
+                ? {
+                    floating: {
+                      horizontalPosition: {
+                        relative: HorizontalPositionRelativeFrom.MARGIN,
+                        align:
+                          wrapMode === 'float-left'
+                            ? HorizontalPositionAlign.LEFT
+                            : HorizontalPositionAlign.RIGHT,
+                      },
+                      verticalPosition: {
+                        relative: VerticalPositionRelativeFrom.PARAGRAPH,
+                        offset: 0,
+                      },
+                      wrap: {
+                        type: TextWrappingType.SQUARE,
+                        side:
+                          wrapMode === 'float-left'
+                            ? TextWrappingSide.RIGHT
+                            : TextWrappingSide.LEFT,
+                      },
+                      margins: {
+                        left: wrapMode === 'float-right' ? 140000 : 0,
+                        right: wrapMode === 'float-left' ? 140000 : 0,
+                        bottom: 80000,
+                      },
+                    },
+                  }
+                : {}),
               altText: {
                 title: block.alt || 'Abbildung',
                 description: block.caption || block.alt || 'Abbildung',
@@ -915,7 +1020,11 @@ async function buildBlockElements(
       if (block.caption) {
         items.push(
           new Paragraph({
-            alignment: align,
+            alignment: isFloating
+              ? wrapMode === 'float-left'
+                ? AlignmentType.LEFT
+                : AlignmentType.RIGHT
+              : align,
             spacing: { after: 120 },
             children: [
               new TextRun({

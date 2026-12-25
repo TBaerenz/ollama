@@ -17,6 +17,7 @@ import {
 import {
   AlignLeft,
   ArrowLeftRight,
+  GitCompare,
   Heading2,
   Image as ImageIcon,
   Info,
@@ -28,9 +29,12 @@ import {
   Table2,
   TextCursorInput,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_PAGE_MARGINS,
+  type ImageBlock,
   type PageMargins,
   type WorksheetBlock,
   type WorksheetDocument,
@@ -38,16 +42,29 @@ import {
 } from '../../types/worksheet';
 import { createBlock, duplicateBlock, getBlockTypeLabel } from './defaultBlocks';
 import { SortableBlock } from './SortableBlock';
-import { WorksheetToolbar } from './WorksheetToolbar';
-import { BlockRenderer } from './BlockRenderer';
+import { WorksheetToolbar, type FormatAction } from './WorksheetToolbar';
+import { BlockRenderer, type ActiveInputSetter } from './BlockRenderer';
 import { isSupportedImageFile, readImageAsAttachment } from '../../services/fileParser';
 import { generateId } from '../../utils/id';
+import {
+  insertAtCursor,
+  stripInlineFormatting,
+  toggleLineListPrefix,
+  wrapInputSelection,
+} from '../../utils/inlineFormat';
 
 interface WorksheetStudioProps {
   worksheet: WorksheetDocument;
   viewMode: WorksheetViewMode;
   onChangeViewMode: (mode: WorksheetViewMode) => void;
-  onUpdateWorksheet: (updater: (ws: WorksheetDocument) => WorksheetDocument) => void;
+  onUpdateWorksheet: (
+    updater: (ws: WorksheetDocument) => WorksheetDocument,
+    options?: { skipHistory?: boolean }
+  ) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
   zoom: number;
   onChangeZoom: (zoom: number) => void;
   showMargins: boolean;
@@ -58,13 +75,25 @@ interface WorksheetStudioProps {
   onImportJson: (file: File) => void;
   onCloseStudio: () => void;
   onReviseBlockWithAI: (block: WorksheetBlock) => void;
+  /** Optional pending AI change banner right after an AI update */
+  recentAiChange?: {
+    messageId: string;
+    label: string;
+    onOpenDiff: () => void;
+    onUndoAi: () => void;
+    onDismiss: () => void;
+  } | null;
 }
 
 const A4_HEIGHT_MM = 297;
 const MM_TO_PX = 96 / 25.4;
-const ROW_GAP_PX = 16; // matches gap-y-4
+const ROW_GAP_PX = 16;
 
-const BLOCK_MENU_ITEMS: { type: WorksheetBlock['type'] | 'page_break'; label?: string; icon: typeof Heading2 }[] = [
+const BLOCK_MENU_ITEMS: {
+  type: WorksheetBlock['type'] | 'page_break';
+  label?: string;
+  icon: typeof Heading2;
+}[] = [
   { type: 'heading', icon: Heading2 },
   { type: 'info_box', icon: Info },
   { type: 'text', icon: AlignLeft },
@@ -80,7 +109,6 @@ const BLOCK_MENU_ITEMS: { type: WorksheetBlock['type'] | 'page_break'; label?: s
 
 interface PageGroup {
   pageNumber: number;
-  /** Manual page break block that caused this page (if any), so user can delete it cleanly */
   breakBlockId?: string;
   blocks: WorksheetBlock[];
 }
@@ -98,7 +126,15 @@ function getPagePadding(pageNumber: number, margins: PageMargins) {
   };
 }
 
-/** Groups blocks into visual A4 rows so side-by-side half-width blocks paginate together */
+function isFloatedImage(block: WorksheetBlock): boolean {
+  return (
+    block.type === 'image' &&
+    ((block as ImageBlock).wrapMode === 'float-left' ||
+      (block as ImageBlock).wrapMode === 'float-right')
+  );
+}
+
+/** Groups blocks into visual A4 pages, keeping floated images with their wrapped text */
 function paginateBlocks(
   blocks: WorksheetBlock[],
   measuredHeights: Record<string, number>,
@@ -126,7 +162,9 @@ function paginateBlocks(
     pendingHalf = null;
   };
 
-  for (const blk of blocks) {
+  for (let i = 0; i < blocks.length; i++) {
+    const blk = blocks[i];
+
     if (blk.type === 'divider' && blk.pageBreak) {
       flushPendingHalf();
       pages.push({
@@ -135,6 +173,21 @@ function paginateBlocks(
         blocks: [],
       });
       currentHeight = 0;
+      continue;
+    }
+
+    if (isFloatedImage(blk)) {
+      flushPendingHalf();
+      const activePage = pages[pages.length - 1];
+      const h = getHeight(blk);
+      if (activePage.blocks.length > 0 && currentHeight + h > usablePageHeightPx) {
+        pages.push({ pageNumber: pages.length + 1, blocks: [blk] });
+        currentHeight = Math.round(h * 0.4); // floated image shares vertical space with following block
+      } else {
+        activePage.blocks.push(blk);
+        // Reserve modest vertical credit so following wrapped text stays on same page
+        currentHeight += Math.round(h * 0.25);
+      }
       continue;
     }
 
@@ -174,11 +227,190 @@ function paginateBlocks(
   return pages;
 }
 
+/** Counts words across all blocks for the subtle status readout */
+function countWorksheetWords(ws: WorksheetDocument): number {
+  const parts: string[] = [ws.title];
+  for (const b of ws.blocks) {
+    if (b.type === 'heading') parts.push(b.text);
+    else if (b.type === 'info_box') parts.push(b.title, b.content);
+    else if (b.type === 'text') parts.push(b.content);
+    else if (b.type === 'fill_in_the_blank') parts.push(b.instruction ?? '', b.text);
+    else if (b.type === 'multiple_choice')
+      parts.push(b.question, ...b.options.map((o) => o.text));
+    else if (b.type === 'matching')
+      parts.push(b.instruction ?? '', ...b.pairs.flatMap((p) => [p.left, p.right]));
+    else if (b.type === 'writing_lines') parts.push(b.instruction, b.sampleSolution ?? '');
+    else if (b.type === 'table') parts.push(...b.rows.flat());
+    else if (b.type === 'image') parts.push(b.caption ?? '');
+  }
+  const joined = stripInlineFormatting(parts.join(' ')).replace(/\[\[|\]\]/g, ' ');
+  return joined.trim() ? joined.trim().split(/\s+/).length : 0;
+}
+
+/** Replaces search occurrences across all text fields of a worksheet */
+function replaceInWorksheet(
+  ws: WorksheetDocument,
+  search: string,
+  replacement: string,
+  caseSensitive: boolean
+): { next: WorksheetDocument; count: number } {
+  if (!search) return { next: ws, count: 0 };
+  const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(escaped, caseSensitive ? 'g' : 'gi');
+  let count = 0;
+
+  const rep = (str: string) =>
+    str.replace(regex, () => {
+      count++;
+      return replacement;
+    });
+
+  const blocks: WorksheetBlock[] = ws.blocks.map((b) => {
+    switch (b.type) {
+      case 'heading':
+        return { ...b, text: rep(b.text) };
+      case 'info_box':
+        return { ...b, title: rep(b.title), content: rep(b.content) };
+      case 'text':
+        return { ...b, content: rep(b.content) };
+      case 'fill_in_the_blank':
+        return {
+          ...b,
+          instruction: b.instruction ? rep(b.instruction) : b.instruction,
+          text: rep(b.text),
+        };
+      case 'multiple_choice':
+        return {
+          ...b,
+          question: rep(b.question),
+          options: b.options.map((o) => ({ ...o, text: rep(o.text) })),
+        };
+      case 'matching':
+        return {
+          ...b,
+          instruction: b.instruction ? rep(b.instruction) : b.instruction,
+          pairs: b.pairs.map((p) => ({ ...p, left: rep(p.left), right: rep(p.right) })),
+        };
+      case 'writing_lines':
+        return {
+          ...b,
+          instruction: rep(b.instruction),
+          sampleSolution: b.sampleSolution ? rep(b.sampleSolution) : b.sampleSolution,
+        };
+      case 'table':
+        return { ...b, rows: b.rows.map((r) => r.map((c) => rep(c))) };
+      case 'image':
+        return { ...b, caption: b.caption ? rep(b.caption) : b.caption };
+      default:
+        return b;
+    }
+  });
+
+  return {
+    next: { ...ws, title: rep(ws.title), dateUpdated: new Date().toISOString(), blocks },
+    count,
+  };
+}
+
+/** Groups consecutive half-width blocks into 2-column rows while keeping floated images in normal block flow for true wrapping */
+type FlowChunk =
+  | { kind: 'single'; block: WorksheetBlock; globalIndex: number }
+  | { kind: 'pair'; left: WorksheetBlock; right: WorksheetBlock; leftIndex: number; rightIndex: number };
+
+function buildFlowChunks(pageBlocks: WorksheetBlock[], blockIndexMap: Map<string, number>): FlowChunk[] {
+  const chunks: FlowChunk[] = [];
+  let i = 0;
+  while (i < pageBlocks.length) {
+    const cur = pageBlocks[i];
+    const next = pageBlocks[i + 1];
+    if (
+      cur.width === 'half' &&
+      cur.type !== 'divider' &&
+      !isFloatedImage(cur) &&
+      next &&
+      next.width === 'half' &&
+      next.type !== 'divider' &&
+      !isFloatedImage(next)
+    ) {
+      chunks.push({
+        kind: 'pair',
+        left: cur,
+        right: next,
+        leftIndex: blockIndexMap.get(cur.id) ?? 0,
+        rightIndex: blockIndexMap.get(next.id) ?? 0,
+      });
+      i += 2;
+      continue;
+    }
+    chunks.push({
+      kind: 'single',
+      block: cur,
+      globalIndex: blockIndexMap.get(cur.id) ?? 0,
+    });
+    i++;
+  }
+  return chunks;
+}
+
+const InsertBetweenLine: React.FC<{
+  open: boolean;
+  onToggle: () => void;
+  onInsert: (type: WorksheetBlock['type'] | 'page_break') => void;
+}> = ({ open, onToggle, onInsert }) => (
+  <div className="no-print group/ins relative clear-both flex h-3 items-center justify-center">
+    <div
+      className={`h-px w-full transition-colors ${
+        open ? 'bg-[#1D4E89]/60' : 'bg-transparent group-hover/ins:bg-[#1D4E89]/35'
+      }`}
+    />
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      title="Hier ein Element einfügen"
+      className={`absolute flex h-5 w-5 items-center justify-center rounded-full border shadow-2xs transition-all ${
+        open
+          ? 'scale-100 border-[#1D4E89] bg-[#1D4E89] text-white opacity-100'
+          : 'scale-90 border-slate-300 bg-white text-[#1D4E89] opacity-0 group-hover/ins:scale-100 group-hover/ins:opacity-100 hover:border-[#1D4E89] hover:bg-[#1D4E89] hover:text-white'
+      }`}
+    >
+      <Plus className="h-3 w-3" />
+    </button>
+
+    {open && (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="absolute top-full z-40 mt-1 grid w-72 grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-2 font-sans shadow-xl"
+      >
+        {BLOCK_MENU_ITEMS.map(({ type, label, icon: Icon }) => (
+          <button
+            key={type}
+            type="button"
+            onClick={() => onInsert(type)}
+            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-[#1D4E89]/10 hover:text-[#1D4E89]"
+          >
+            <Icon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {label ?? getBlockTypeLabel(type as WorksheetBlock['type'])}
+            </span>
+          </button>
+        ))}
+      </div>
+    )}
+  </div>
+);
+
 export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
   worksheet,
   viewMode,
   onChangeViewMode,
   onUpdateWorksheet,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
   zoom,
   onChangeZoom,
   showMargins,
@@ -189,16 +421,25 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
   onImportJson,
   onCloseStudio,
   onReviseBlockWithAI,
+  recentAiChange,
 }) => {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [openInsertIndex, setOpenInsertIndex] = useState<number | null>(null);
   const [editingHeader, setEditingHeader] = useState(false);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
   const [measuredHeights, setMeasuredHeights] = useState<Record<string, number>>({});
   const [headerHeightPx, setHeaderHeightPx] = useState(110);
 
   const imageUploadRef = useRef<HTMLInputElement>(null);
+  const pendingImageInsertIndexRef = useRef<number | null>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+
+  const activeInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const activeInputSetterRef = useRef<ActiveInputSetter | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -218,7 +459,58 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
       ? 'worksheet-font-primary'
       : 'worksheet-font-sans';
 
-  // Measure live heights of header and every block (normalized against zoom scale)
+  const selectedBlock = useMemo(
+    () => worksheet.blocks.find((b) => b.id === selectedBlockId) ?? null,
+    [worksheet.blocks, selectedBlockId]
+  );
+
+  const wordCount = useMemo(() => countWorksheetWords(worksheet), [worksheet]);
+
+  const blockIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    worksheet.blocks.forEach((b, idx) => map.set(b.id, idx));
+    return map;
+  }, [worksheet.blocks]);
+
+  // Keyboard shortcuts for Undo / Redo / Find inside Studio
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!sectionRef.current?.contains(document.activeElement) && document.activeElement !== document.body) {
+        return;
+      }
+      const isMod = e.metaKey || e.ctrlKey;
+      const inTextInput =
+        document.activeElement instanceof HTMLInputElement ||
+        document.activeElement instanceof HTMLTextAreaElement;
+
+      if (isMod && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFindOpen(true);
+      } else if (isMod && e.key.toLowerCase() === 'z' && !inTextInput) {
+        e.preventDefault();
+        if (e.shiftKey) onRedo();
+        else onUndo();
+      } else if (isMod && e.key.toLowerCase() === 'y' && !inTextInput) {
+        e.preventDefault();
+        onRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onUndo, onRedo]);
+
+  // Close insert popovers on outside click
+  useEffect(() => {
+    if (openInsertIndex === null && !addMenuOpen) return;
+    const close = () => {
+      setOpenInsertIndex(null);
+      setAddMenuOpen(false);
+    };
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [openInsertIndex, addMenuOpen]);
+
+  // Measure live heights of header and every block
   const measureAll = () => {
     const scale = Math.max(0.5, zoom / 100);
     const root = scrollContainerRef.current;
@@ -248,7 +540,16 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
     const raf = requestAnimationFrame(measureAll);
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [worksheet.blocks, worksheet.font, worksheet.fontSize, viewMode, zoom, editingHeader, margins.innerMm, margins.outerMm]);
+  }, [
+    worksheet.blocks,
+    worksheet.font,
+    worksheet.fontSize,
+    viewMode,
+    zoom,
+    editingHeader,
+    margins.innerMm,
+    margins.outerMm,
+  ]);
 
   useEffect(() => {
     const timer = window.setTimeout(measureAll, 150);
@@ -260,6 +561,182 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
     () => paginateBlocks(worksheet.blocks, measuredHeights, headerHeightPx, usablePageHeightPx),
     [worksheet.blocks, measuredHeights, headerHeightPx, usablePageHeightPx]
   );
+
+  const handleRegisterInput = (
+    el: HTMLInputElement | HTMLTextAreaElement | null,
+    setter: ActiveInputSetter | null
+  ) => {
+    activeInputRef.current = el;
+    activeInputSetterRef.current = setter;
+  };
+
+  const applyToActiveInput = (
+    fn: (el: HTMLInputElement | HTMLTextAreaElement) => {
+      nextValue: string;
+      selStart: number;
+      selEnd: number;
+    }
+  ): boolean => {
+    const el = activeInputRef.current;
+    const setter = activeInputSetterRef.current;
+    if (!el || !setter || !document.body.contains(el)) return false;
+    const { nextValue, selStart, selEnd } = fn(el);
+    setter(nextValue, selStart, selEnd);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(selStart, selEnd);
+    });
+    return true;
+  };
+
+  const handleFormatAction = (action: FormatAction) => {
+    if (action.type === 'inline') {
+      const pair: Record<typeof action.format, [string, string, string]> = {
+        bold: ['**', '**', 'fett'],
+        italic: ['*', '*', 'kursiv'],
+        underline: ['__', '__', 'unterstrichen'],
+        strike: ['~~', '~~', 'durchgestrichen'],
+        sup: ['^^', '^^', '2'],
+        sub: ['~', '~', '2'],
+      };
+      const [pre, suf, ph] = pair[action.format];
+      if (applyToActiveInput((el) => wrapInputSelection(el, pre, suf, ph))) return;
+
+      // Fallback when no text box is actively focused: wrap whole active text/heading content
+      if (selectedBlock && (selectedBlock.type === 'text' || selectedBlock.type === 'heading')) {
+        handleUpdateBlock(
+          selectedBlock.type === 'text'
+            ? { ...selectedBlock, content: `${pre}${selectedBlock.content}${suf}` }
+            : { ...selectedBlock, text: `${pre}${selectedBlock.text}${suf}` }
+        );
+      }
+      return;
+    }
+
+    if (action.type === 'color') {
+      if (
+        applyToActiveInput((el) =>
+          wrapInputSelection(el, `{color:${action.color}|`, '}', 'Text')
+        )
+      ) {
+        return;
+      }
+      if (selectedBlock) {
+        handleUpdateBlock({ ...selectedBlock, textColor: action.color });
+      }
+      return;
+    }
+
+    if (action.type === 'highlight') {
+      if (!action.color) {
+        if (selectedBlock) {
+          handleUpdateBlock({ ...selectedBlock, bgColor: undefined });
+        }
+        return;
+      }
+      if (
+        applyToActiveInput((el) =>
+          wrapInputSelection(el, `{hl:${action.color}|`, '}', 'Text')
+        )
+      ) {
+        return;
+      }
+      if (selectedBlock) {
+        handleUpdateBlock({ ...selectedBlock, bgColor: action.color });
+      }
+      return;
+    }
+
+    if (action.type === 'clearFormat') {
+      if (
+        applyToActiveInput((el) => {
+          const nextValue = stripInlineFormatting(el.value);
+          return { nextValue, selStart: 0, selEnd: nextValue.length };
+        })
+      ) {
+        return;
+      }
+      if (selectedBlock) {
+        const cleared: WorksheetBlock = {
+          ...selectedBlock,
+          textAlign: undefined,
+          verticalAlign: undefined,
+          lineSpacing: undefined,
+          textColor: undefined,
+          bgColor: undefined,
+          fontSizePx: undefined,
+        };
+        if (cleared.type === 'text') cleared.content = stripInlineFormatting(cleared.content);
+        if (cleared.type === 'heading') cleared.text = stripInlineFormatting(cleared.text);
+        if (cleared.type === 'info_box') cleared.content = stripInlineFormatting(cleared.content);
+        handleUpdateBlock(cleared);
+      }
+      return;
+    }
+
+    if (action.type === 'list') {
+      applyToActiveInput((el) => toggleLineListPrefix(el, action.kind));
+      return;
+    }
+
+    if (action.type === 'symbol') {
+      applyToActiveInput((el) => insertAtCursor(el, action.symbol));
+      return;
+    }
+
+    if (action.type === 'align' && selectedBlock) {
+      handleUpdateBlock({ ...selectedBlock, textAlign: action.align });
+      return;
+    }
+
+    if (action.type === 'valign' && selectedBlock) {
+      handleUpdateBlock({ ...selectedBlock, verticalAlign: action.valign });
+      return;
+    }
+
+    if (action.type === 'lineSpacing' && selectedBlock) {
+      handleUpdateBlock({ ...selectedBlock, lineSpacing: action.spacing });
+      return;
+    }
+
+    if (action.type === 'blockStyle' && selectedBlock) {
+      const currentText =
+        selectedBlock.type === 'heading'
+          ? selectedBlock.text
+          : selectedBlock.type === 'text'
+          ? selectedBlock.content
+          : selectedBlock.type === 'info_box'
+          ? selectedBlock.content
+          : '';
+      if (action.style === 'text') {
+        handleUpdateBlock({
+          id: selectedBlock.id,
+          width: selectedBlock.width,
+          type: 'text',
+          content: currentText,
+        });
+      } else if (action.style === 'info_box') {
+        handleUpdateBlock({
+          id: selectedBlock.id,
+          width: selectedBlock.width,
+          type: 'info_box',
+          variant: 'regel',
+          title: 'Merksatz',
+          content: currentText,
+        });
+      } else {
+        const level = action.style === 'h1' ? 1 : action.style === 'h3' ? 3 : 2;
+        handleUpdateBlock({
+          id: selectedBlock.id,
+          width: selectedBlock.width,
+          type: 'heading',
+          level,
+          text: currentText || 'Überschrift',
+          badge: selectedBlock.type === 'heading' ? selectedBlock.badge : undefined,
+        });
+      }
+    }
+  };
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
@@ -284,7 +761,13 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
     }));
   };
 
+  const handleUpdateSelectedBlock = (patch: Partial<WorksheetBlock>) => {
+    if (!selectedBlock) return;
+    handleUpdateBlock({ ...selectedBlock, ...patch } as WorksheetBlock);
+  };
+
   const handleDeleteBlock = (id: string) => {
+    if (selectedBlockId === id) setSelectedBlockId(null);
     onUpdateWorksheet((ws) => ({
       ...ws,
       dateUpdated: new Date().toISOString(),
@@ -312,24 +795,37 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
     }));
   };
 
-  const handleAddBlock = (type: WorksheetBlock['type'] | 'page_break') => {
+  const handleInsertBlockAt = (
+    type: WorksheetBlock['type'] | 'page_break',
+    insertIndex: number | null
+  ) => {
     setAddMenuOpen(false);
+    setOpenInsertIndex(null);
+
     if (type === 'image') {
+      pendingImageInsertIndexRef.current = insertIndex;
       imageUploadRef.current?.click();
       return;
     }
+
     const newBlock: WorksheetBlock =
       type === 'page_break'
         ? { id: generateId('blk'), type: 'divider', pageBreak: true, width: 'full' }
         : createBlock(type);
-    onUpdateWorksheet((ws) => ({
-      ...ws,
-      dateUpdated: new Date().toISOString(),
-      blocks: [...ws.blocks, newBlock],
-    }));
+
+    onUpdateWorksheet((ws) => {
+      const next = [...ws.blocks];
+      if (insertIndex === null || insertIndex < 0 || insertIndex > next.length) {
+        next.push(newBlock);
+      } else {
+        next.splice(insertIndex, 0, newBlock);
+      }
+      return { ...ws, dateUpdated: new Date().toISOString(), blocks: next };
+    });
+    setSelectedBlockId(newBlock.id);
   };
 
-  const insertImageFile = async (file: File) => {
+  const insertImageFile = async (file: File, atIndex: number | null = null) => {
     if (!isSupportedImageFile(file)) return;
     try {
       const att = await readImageAsAttachment(file);
@@ -339,16 +835,22 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
         src: att.dataUrl,
         alt: file.name.replace(/\.[^.]+$/, ''),
         caption: '',
-        size: 75,
+        size: 50,
         alignment: 'center',
+        wrapMode: 'block',
         border: true,
         width: 'full',
       };
-      onUpdateWorksheet((ws) => ({
-        ...ws,
-        dateUpdated: new Date().toISOString(),
-        blocks: [...ws.blocks, imageBlock],
-      }));
+      onUpdateWorksheet((ws) => {
+        const next = [...ws.blocks];
+        if (atIndex === null || atIndex < 0 || atIndex > next.length) {
+          next.push(imageBlock);
+        } else {
+          next.splice(atIndex, 0, imageBlock);
+        }
+        return { ...ws, dateUpdated: new Date().toISOString(), blocks: next };
+      });
+      setSelectedBlockId(imageBlock.id);
     } catch {
       // ignore invalid image
     }
@@ -524,28 +1026,86 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
     </div>
   );
 
-  // Ordered sortable IDs exclude pageBreak markers rendered as page dividers
   const sortableIds = worksheet.blocks
     .filter((b) => !(b.type === 'divider' && b.pageBreak))
     .map((b) => b.id);
 
   return (
-    <section className="flex h-full min-w-0 flex-1 flex-col border-l border-[#E2E6EC] bg-[#DDE2E9]">
+    <section
+      ref={sectionRef}
+      className="flex h-full min-w-0 flex-1 flex-col border-l border-[#E2E6EC] bg-[#DDE2E9]"
+      onClick={() => {
+        // clicking outer canvas clears image/block selection only if user clicked directly on backdrop
+      }}
+    >
       <WorksheetToolbar
         worksheet={worksheet}
         viewMode={viewMode}
         onChangeViewMode={onChangeViewMode}
         onUpdateWorksheet={onUpdateWorksheet}
+        selectedBlock={selectedBlock}
+        onFormatAction={handleFormatAction}
+        onUpdateSelectedBlock={handleUpdateSelectedBlock}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={onUndo}
+        onRedo={onRedo}
         zoom={zoom}
         onChangeZoom={onChangeZoom}
         showMargins={showMargins}
         onToggleMargins={onToggleMargins}
+        pageCount={pages.length}
+        wordCount={wordCount}
+        findOpen={findOpen}
+        onToggleFind={() => setFindOpen((prev) => !prev)}
+        onReplaceAll={(search, replace, caseSensitive) => {
+          let replacedCount = 0;
+          onUpdateWorksheet((ws) => {
+            const res = replaceInWorksheet(ws, search, replace, caseSensitive);
+            replacedCount = res.count;
+            return res.count > 0 ? res.next : ws;
+          });
+          return replacedCount;
+        }}
         onExportPdf={onExportPdf}
         onExportDocx={onExportDocx}
         onExportJson={onExportJson}
         onImportJson={onImportJson}
         onCloseStudio={onCloseStudio}
       />
+
+      {/* Non-intrusive banner right after an AI update */}
+      {recentAiChange && (
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-[#0F766E]/25 bg-[#ECFDF5] px-3 py-1.5 text-xs text-[#065F46]">
+          <span className="font-medium">{recentAiChange.label}</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={recentAiChange.onOpenDiff}
+              className="inline-flex items-center gap-1 rounded border border-[#0F766E]/40 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0F766E] hover:bg-[#0F766E]/10"
+            >
+              <GitCompare className="h-3 w-3" />
+              <span>Diff vergleichen</span>
+            </button>
+            <button
+              type="button"
+              onClick={recentAiChange.onUndoAi}
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:border-red-400 hover:text-red-700"
+            >
+              <Undo2 className="h-3 w-3" />
+              <span>Rückgängig</span>
+            </button>
+            <button
+              type="button"
+              onClick={recentAiChange.onDismiss}
+              title="Hinweis schließen"
+              className="rounded p-0.5 text-slate-500 hover:bg-white hover:text-slate-800"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Hidden image upload input */}
       <input
@@ -555,7 +1115,9 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) void insertImageFile(f);
+          const atIdx = pendingImageInsertIndexRef.current;
+          pendingImageInsertIndexRef.current = null;
+          if (f) void insertImageFile(f, atIdx);
           e.target.value = '';
         }}
       />
@@ -564,6 +1126,11 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
       <div
         ref={scrollContainerRef}
         className="no-print relative flex-1 overflow-auto p-6 sm:p-8"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            setSelectedBlockId(null);
+          }
+        }}
         onDragOver={(e) => {
           if (Array.from(e.dataTransfer.types).includes('Files')) {
             e.preventDefault();
@@ -581,7 +1148,7 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
           if (imgFiles.length > 0) {
             e.preventDefault();
             setIsDraggingImage(false);
-            imgFiles.forEach((f) => void insertImageFile(f));
+            imgFiles.forEach((f) => void insertImageFile(f, null));
           } else {
             setIsDraggingImage(false);
           }
@@ -611,6 +1178,7 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
               {pages.map((page, pageIdx) => {
                 const pad = getPagePadding(page.pageNumber, margins);
                 const isLast = pageIdx === pages.length - 1;
+                const chunks = buildFlowChunks(page.blocks, blockIndexMap);
 
                 return (
                   <div key={`page-${page.pageNumber}`} className="flex flex-col items-center">
@@ -644,6 +1212,11 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
 
                     {/* Discrete A4 page card */}
                     <div
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget) {
+                          setSelectedBlockId(null);
+                        }
+                      }}
                       className={`relative box-border bg-white text-[#18202C] shadow-lg ring-1 ring-slate-300/80 ${fontClass}`}
                       style={{
                         width: '210mm',
@@ -655,7 +1228,6 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
                         fontSize: `${worksheet.fontSize ?? 11}pt`,
                       }}
                     >
-                      {/* Optional margin guide overlay */}
                       {showMargins && (
                         <div
                           className="print-margin-guide pointer-events-none absolute border border-dashed border-sky-300/75"
@@ -668,7 +1240,6 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
                         />
                       )}
 
-                      {/* Mirror gutter subtle tint when enabled */}
                       {margins.mirrorMargins && showMargins && (
                         <div
                           className="print-margin-guide pointer-events-none absolute inset-y-0 bg-[#1D4E89]/[0.03]"
@@ -682,34 +1253,126 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
 
                       {page.pageNumber === 1 && renderHeaderContent(false)}
 
-                      <div className="grid grid-cols-2 gap-x-5 gap-y-4">
-                        {page.blocks.length === 0 ? (
-                          <div className="col-span-2 rounded-lg border border-dashed border-slate-200 py-10 text-center font-sans text-xs text-slate-400">
+                      {/* Flow-root block container enables REAL CSS float text wrapping around images! */}
+                      <div className="flow-root">
+                        {chunks.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-slate-200 py-10 text-center font-sans text-xs text-slate-400">
                             Leere Seite — füge unten Bausteine hinzu oder ziehe einen Block hierher.
                           </div>
                         ) : (
-                          page.blocks.map((block) => (
-                            <SortableBlock
-                              key={block.id}
-                              block={block}
-                              mode={viewMode}
-                              zoom={zoom}
-                              onChange={handleUpdateBlock}
-                              onDuplicate={handleDuplicateBlock}
-                              onDelete={handleDeleteBlock}
-                              onToggleWidth={handleToggleWidth}
-                              onReviseWithAI={onReviseBlockWithAI}
-                            />
-                          ))
+                          chunks.map((chunk, chunkIdx) => {
+                            if (chunk.kind === 'pair') {
+                              return (
+                                <React.Fragment key={`pair-${chunk.left.id}`}>
+                                  {chunkIdx === 0 && (
+                                    <InsertBetweenLine
+                                      open={openInsertIndex === chunk.leftIndex}
+                                      onToggle={() =>
+                                        setOpenInsertIndex((prev) =>
+                                          prev === chunk.leftIndex ? null : chunk.leftIndex
+                                        )
+                                      }
+                                      onInsert={(t) => handleInsertBlockAt(t, chunk.leftIndex)}
+                                    />
+                                  )}
+                                  <div className="my-1 clear-both flex gap-x-5">
+                                    <SortableBlock
+                                      block={chunk.left}
+                                      mode={viewMode}
+                                      zoom={zoom}
+                                      isSelected={selectedBlockId === chunk.left.id}
+                                      onSelectBlock={setSelectedBlockId}
+                                      onRegisterInput={handleRegisterInput}
+                                      onChange={handleUpdateBlock}
+                                      onDuplicate={handleDuplicateBlock}
+                                      onDelete={handleDeleteBlock}
+                                      onToggleWidth={handleToggleWidth}
+                                      onReviseWithAI={onReviseBlockWithAI}
+                                    />
+                                    <SortableBlock
+                                      block={chunk.right}
+                                      mode={viewMode}
+                                      zoom={zoom}
+                                      isSelected={selectedBlockId === chunk.right.id}
+                                      onSelectBlock={setSelectedBlockId}
+                                      onRegisterInput={handleRegisterInput}
+                                      onChange={handleUpdateBlock}
+                                      onDuplicate={handleDuplicateBlock}
+                                      onDelete={handleDeleteBlock}
+                                      onToggleWidth={handleToggleWidth}
+                                      onReviseWithAI={onReviseBlockWithAI}
+                                    />
+                                  </div>
+                                  <InsertBetweenLine
+                                    open={openInsertIndex === chunk.rightIndex + 1}
+                                    onToggle={() =>
+                                      setOpenInsertIndex((prev) =>
+                                        prev === chunk.rightIndex + 1 ? null : chunk.rightIndex + 1
+                                      )
+                                    }
+                                    onInsert={(t) => handleInsertBlockAt(t, chunk.rightIndex + 1)}
+                                  />
+                                </React.Fragment>
+                              );
+                            }
+
+                            const { block, globalIndex } = chunk;
+                            const floated = isFloatedImage(block);
+
+                            return (
+                              <React.Fragment key={block.id}>
+                                {chunkIdx === 0 && !floated && (
+                                  <InsertBetweenLine
+                                    open={openInsertIndex === globalIndex}
+                                    onToggle={() =>
+                                      setOpenInsertIndex((prev) =>
+                                        prev === globalIndex ? null : globalIndex
+                                      )
+                                    }
+                                    onInsert={(t) => handleInsertBlockAt(t, globalIndex)}
+                                  />
+                                )}
+                                <div className={floated ? 'contents' : 'my-1'}>
+                                  <SortableBlock
+                                    block={block}
+                                    mode={viewMode}
+                                    zoom={zoom}
+                                    isSelected={selectedBlockId === block.id}
+                                    onSelectBlock={setSelectedBlockId}
+                                    onRegisterInput={handleRegisterInput}
+                                    onChange={handleUpdateBlock}
+                                    onDuplicate={handleDuplicateBlock}
+                                    onDelete={handleDeleteBlock}
+                                    onToggleWidth={handleToggleWidth}
+                                    onReviseWithAI={onReviseBlockWithAI}
+                                  />
+                                </div>
+                                {!floated && (
+                                  <InsertBetweenLine
+                                    open={openInsertIndex === globalIndex + 1}
+                                    onToggle={() =>
+                                      setOpenInsertIndex((prev) =>
+                                        prev === globalIndex + 1 ? null : globalIndex + 1
+                                      )
+                                    }
+                                    onInsert={(t) => handleInsertBlockAt(t, globalIndex + 1)}
+                                  />
+                                )}
+                              </React.Fragment>
+                            );
+                          })
                         )}
                       </div>
 
                       {/* Add block menu at bottom of final page */}
                       {isLast && (
-                        <div className="relative mt-8 flex justify-center border-t border-dashed border-slate-200 pt-5 font-sans">
+                        <div className="relative mt-6 clear-both flex justify-center border-t border-dashed border-slate-200 pt-5 font-sans">
                           <button
                             type="button"
-                            onClick={() => setAddMenuOpen((prev) => !prev)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAddMenuOpen((prev) => !prev);
+                            }}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-[#1D4E89] hover:text-[#1D4E89]"
                           >
                             <Plus className="h-4 w-4" />
@@ -717,12 +1380,15 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
                           </button>
 
                           {addMenuOpen && (
-                            <div className="absolute bottom-full z-30 mb-2 grid w-72 grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute bottom-full z-30 mb-2 grid w-72 grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-xl"
+                            >
                               {BLOCK_MENU_ITEMS.map(({ type, label, icon: Icon }) => (
                                 <button
                                   key={type}
                                   type="button"
-                                  onClick={() => handleAddBlock(type)}
+                                  onClick={() => handleInsertBlockAt(type, null)}
                                   className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-[#1D4E89]/10 hover:text-[#1D4E89]"
                                 >
                                   <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -744,13 +1410,14 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
         </DndContext>
       </div>
 
-      {/* Dedicated clean multi-page A4 print container (matches editor pagination & mirror margins 1:1) */}
+      {/* Dedicated clean multi-page A4 print container (matches editor pagination, wrapping & mirror margins 1:1) */}
       <div
         className={`print-only-container hidden ${fontClass}`}
         style={{ fontSize: `${worksheet.fontSize ?? 11}pt` }}
       >
         {pages.map((page) => {
           const pad = getPagePadding(page.pageNumber, margins);
+          const chunks = buildFlowChunks(page.blocks, blockIndexMap);
           return (
             <div
               key={`print-page-${page.pageNumber}`}
@@ -763,31 +1430,67 @@ export const WorksheetStudio: React.FC<WorksheetStudioProps> = ({
               }}
             >
               {page.pageNumber === 1 && renderHeaderContent(true)}
-              <div className="grid grid-cols-2 gap-x-5 gap-y-4">
-                {page.blocks.map((block) => (
-                  <div
-                    key={block.id}
-                    className={`worksheet-block ${
-                      block.width === 'half' && block.type !== 'divider' ? 'col-span-1' : 'col-span-2'
-                    }`}
-                    style={
-                      block.minHeightPx &&
-                      block.type !== 'writing_lines' &&
-                      block.type !== 'table' &&
-                      block.type !== 'image' &&
-                      block.type !== 'divider'
-                        ? { minHeight: `${block.minHeightPx}px` }
-                        : undefined
-                    }
-                  >
-                    <BlockRenderer
-                      block={block}
-                      mode={viewMode}
-                      editable={false}
-                      onChange={() => {}}
-                    />
-                  </div>
-                ))}
+              <div className="flow-root">
+                {chunks.map((chunk) => {
+                  if (chunk.kind === 'pair') {
+                    return (
+                      <div key={`print-pair-${chunk.left.id}`} className="mb-4 clear-both grid grid-cols-2 gap-x-5">
+                        <div className="worksheet-block">
+                          <BlockRenderer
+                            block={chunk.left}
+                            mode={viewMode}
+                            editable={false}
+                            onChange={() => {}}
+                          />
+                        </div>
+                        <div className="worksheet-block">
+                          <BlockRenderer
+                            block={chunk.right}
+                            mode={viewMode}
+                            editable={false}
+                            onChange={() => {}}
+                          />
+                        </div>
+                      </div>
+                    );
+                  }
+                  const { block } = chunk;
+                  const floated = isFloatedImage(block);
+                  const wrapMode = floated ? (block as ImageBlock).wrapMode : undefined;
+                  return (
+                    <div
+                      key={block.id}
+                      className={`worksheet-block ${
+                        floated
+                          ? wrapMode === 'float-left'
+                            ? 'mr-4 mb-2'
+                            : 'ml-4 mb-2'
+                          : 'mb-4'
+                      }`}
+                      style={
+                        floated
+                          ? {
+                              float: wrapMode === 'float-left' ? 'left' : 'right',
+                              width: `${Math.max(15, Math.min(75, (block as ImageBlock).size))}%`,
+                            }
+                          : block.minHeightPx &&
+                            block.type !== 'writing_lines' &&
+                            block.type !== 'table' &&
+                            block.type !== 'image' &&
+                            block.type !== 'divider'
+                          ? { minHeight: `${block.minHeightPx}px` }
+                          : undefined
+                      }
+                    >
+                      <BlockRenderer
+                        block={block}
+                        mode={viewMode}
+                        editable={false}
+                        onChange={() => {}}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
           );

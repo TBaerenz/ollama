@@ -53,14 +53,18 @@ export function buildSystemPrompt({
     : '';
 
   const currentWorksheetContext = activeWorksheet
-    ? `\n\nAKTUELLES ARBEITSBLATT (für gezielte Änderungen/Überarbeitungen als Grundlage verwenden):\n${JSON.stringify(
+    ? `\n\nAKTUELLES ARBEITSBLATT (immer diese exakt aktuelle Version als Grundlage verwenden, niemals eigene Änderungen löschen):\n${JSON.stringify(
         sanitizeWorksheetForContext(activeWorksheet),
         null,
         2
       )}${
         reviseBlockId
-          ? `\n\nFOKUS: Der Nutzer möchte insbesondere den Baustein mit der ID "${reviseBlockId}" überarbeiten. Gib das vollständige aktualisierte Arbeitsblatt innerhalb von <WORKSHEET_JSON>...</WORKSHEET_JSON> zurück und behalte alle anderen Bausteine möglichst unverändert bei.`
-          : '\n\nWenn der Nutzer Änderungen, Ergänzungen oder Schwierigkeitsanpassungen am aktuellen Arbeitsblatt wünscht, gib das vollständige aktualisierte Arbeitsblatt in <WORKSHEET_JSON>...</WORKSHEET_JSON> zurück.'
+          ? `\n\nSTRIKTER EINZEL-BAUSTEIN-MODUS (ID: "${reviseBlockId}"):
+- Ändere AUSSCHLIESSLICH den Baustein mit der ID "${reviseBlockId}".
+- Lasse ALLE anderen Bausteine (Titel, Kopfzeile, Reihenfolge, Texte, IDs) zu 100 % unverändert!
+- Behalte die exakte ID "${reviseBlockId}" beim überarbeiteten Baustein bei.
+- Gib das vollständige Arbeitsblatt in <WORKSHEET_JSON>...</WORKSHEET_JSON> zurück (alle unveränderten Blöcke wörtlich übernehmen).`
+          : '\n\nWenn der Nutzer Änderungen, Ergänzungen oder Schwierigkeitsanpassungen am aktuellen Arbeitsblatt wünscht, übernimm alle bestehenden Bausteine exakt und gib das vollständige aktualisierte Arbeitsblatt in <WORKSHEET_JSON>...</WORKSHEET_JSON> zurück.'
       }`
     : '';
 

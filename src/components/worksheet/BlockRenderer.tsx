@@ -1,9 +1,18 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
+  ArrowDownToLine,
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  ArrowUpToLine,
+  Bold,
   CheckSquare,
+  Eraser,
   Plus,
   Square,
   Trash2,
@@ -12,14 +21,15 @@ import {
 import type {
   FillInTheBlankBlock,
   HeadingBlock,
-  ImageAlignment,
   ImageBlock,
-  ImageSize,
   InfoBoxBlock,
   InfoBoxVariant,
   MatchingBlock,
   MultipleChoiceBlock,
   TableBlock,
+  TableCellStyle,
+  TextAlign,
+  VerticalAlign,
   WorksheetBlock,
   WorksheetViewMode,
   WritingLinesBlock,
@@ -30,10 +40,19 @@ import { extractBlanks } from '../../utils/worksheetParser';
 import { readImageAsAttachment } from '../../services/fileParser';
 import { FormattedInline, FormattedMultiline } from './InlineText';
 
+export type ActiveInputSetter = (nextValue: string, selStart?: number, selEnd?: number) => void;
+
 interface BlockRendererProps {
   block: WorksheetBlock;
   mode: WorksheetViewMode;
   editable: boolean;
+  isSelected?: boolean;
+  zoom?: number;
+  onSelectBlock?: (id: string) => void;
+  onRegisterInput?: (
+    el: HTMLInputElement | HTMLTextAreaElement | null,
+    setter: ActiveInputSetter | null
+  ) => void;
   onChange: (updated: WorksheetBlock) => void;
 }
 
@@ -63,31 +82,160 @@ const INFO_BOX_STYLES: Record<
   },
 };
 
+const CELL_BG_COLORS = [
+  { label: 'Keine', value: '' },
+  { label: 'Grau', value: '#F1F5F9' },
+  { label: 'Blau', value: '#DBEAFE' },
+  { label: 'Grün', value: '#DCFCE7' },
+  { label: 'Gelb', value: '#FEF9C3' },
+  { label: 'Rosa', value: '#FCE7F3' },
+];
+
+function blockTextStyle(block: WorksheetBlock): React.CSSProperties {
+  return {
+    textAlign: block.textAlign,
+    lineHeight: block.lineSpacing,
+    color: block.textColor,
+    backgroundColor: block.bgColor,
+    fontSize: block.fontSizePx ? `${block.fontSizePx}px` : undefined,
+  };
+}
+
+function verticalAlignFlex(v?: VerticalAlign): string {
+  if (v === 'middle') return 'justify-center';
+  if (v === 'bottom') return 'justify-end';
+  return 'justify-start';
+}
+
+function verticalAlignCss(v?: VerticalAlign): 'top' | 'middle' | 'bottom' {
+  return v === 'middle' ? 'middle' : v === 'bottom' ? 'bottom' : 'top';
+}
+
+function makeInputBindProps(
+  onRegisterInput: BlockRendererProps['onRegisterInput'],
+  setter: ActiveInputSetter
+) {
+  return {
+    onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      onRegisterInput?.(e.currentTarget, setter);
+    },
+  };
+}
+
+function toggleChecklistLineInText(text: string, lineIdx: number): string {
+  const lines = text.split('\n');
+  if (lineIdx < 0 || lineIdx >= lines.length) return text;
+  lines[lineIdx] = lines[lineIdx].replace(/^(\s*)\[([ xX])\]/, (_m, sp, ch) =>
+    ch.toLowerCase() === 'x' ? `${sp}[ ]` : `${sp}[x]`
+  );
+  return lines.join('\n');
+}
+
 export const BlockRenderer: React.FC<BlockRendererProps> = ({
   block,
   mode,
   editable,
+  isSelected = false,
+  zoom = 100,
+  onSelectBlock,
+  onRegisterInput,
   onChange,
 }) => {
   switch (block.type) {
     case 'heading':
-      return <HeadingEditor block={block} editable={editable} onChange={onChange} />;
+      return (
+        <HeadingEditor
+          block={block}
+          editable={editable}
+          onSelectBlock={onSelectBlock}
+          onRegisterInput={onRegisterInput}
+          onChange={onChange}
+        />
+      );
     case 'info_box':
-      return <InfoBoxEditor block={block} editable={editable} onChange={onChange} />;
+      return (
+        <InfoBoxEditor
+          block={block}
+          editable={editable}
+          onSelectBlock={onSelectBlock}
+          onRegisterInput={onRegisterInput}
+          onChange={onChange}
+        />
+      );
     case 'text':
-      return <TextEditor block={block} editable={editable} onChange={onChange} />;
+      return (
+        <TextEditor
+          block={block}
+          editable={editable}
+          onSelectBlock={onSelectBlock}
+          onRegisterInput={onRegisterInput}
+          onChange={onChange}
+        />
+      );
     case 'fill_in_the_blank':
-      return <FillInTheBlankEditor block={block} mode={mode} editable={editable} onChange={onChange} />;
+      return (
+        <FillInTheBlankEditor
+          block={block}
+          mode={mode}
+          editable={editable}
+          onSelectBlock={onSelectBlock}
+          onRegisterInput={onRegisterInput}
+          onChange={onChange}
+        />
+      );
     case 'multiple_choice':
-      return <MultipleChoiceEditor block={block} mode={mode} editable={editable} onChange={onChange} />;
+      return (
+        <MultipleChoiceEditor
+          block={block}
+          mode={mode}
+          editable={editable}
+          onSelectBlock={onSelectBlock}
+          onRegisterInput={onRegisterInput}
+          onChange={onChange}
+        />
+      );
     case 'matching':
-      return <MatchingEditor block={block} mode={mode} editable={editable} onChange={onChange} />;
+      return (
+        <MatchingEditor
+          block={block}
+          mode={mode}
+          editable={editable}
+          onSelectBlock={onSelectBlock}
+          onChange={onChange}
+        />
+      );
     case 'writing_lines':
-      return <WritingLinesEditor block={block} mode={mode} editable={editable} onChange={onChange} />;
+      return (
+        <WritingLinesEditor
+          block={block}
+          mode={mode}
+          editable={editable}
+          onSelectBlock={onSelectBlock}
+          onRegisterInput={onRegisterInput}
+          onChange={onChange}
+        />
+      );
     case 'table':
-      return <TableEditor block={block} editable={editable} onChange={onChange} />;
+      return (
+        <TableEditor
+          block={block}
+          editable={editable}
+          onSelectBlock={onSelectBlock}
+          onRegisterInput={onRegisterInput}
+          onChange={onChange}
+        />
+      );
     case 'image':
-      return <ImageEditor block={block} editable={editable} onChange={onChange} />;
+      return (
+        <ImageEditor
+          block={block}
+          editable={editable}
+          isSelected={isSelected}
+          zoom={zoom}
+          onSelectBlock={onSelectBlock}
+          onChange={onChange}
+        />
+      );
     case 'divider':
       return (
         <div className={block.pageBreak ? 'worksheet-page-break py-2' : 'py-2'}>
@@ -126,8 +274,10 @@ export const BlockRenderer: React.FC<BlockRendererProps> = ({
 const HeadingEditor: React.FC<{
   block: HeadingBlock;
   editable: boolean;
+  onSelectBlock?: (id: string) => void;
+  onRegisterInput?: BlockRendererProps['onRegisterInput'];
   onChange: (b: HeadingBlock) => void;
-}> = ({ block, editable, onChange }) => {
+}> = ({ block, editable, onSelectBlock, onRegisterInput, onChange }) => {
   const [editing, setEditing] = useState(false);
 
   const sizeClass =
@@ -171,6 +321,7 @@ const HeadingEditor: React.FC<{
           type="text"
           autoFocus
           value={block.text}
+          {...makeInputBindProps(onRegisterInput, (val) => onChange({ ...block, text: val }))}
           onChange={(e) => onChange({ ...block, text: e.target.value })}
           onKeyDown={(e) => e.key === 'Enter' && setEditing(false)}
           className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold focus:border-[#1D4E89] focus:outline-none"
@@ -179,10 +330,23 @@ const HeadingEditor: React.FC<{
     );
   }
 
+  const justifyAlign =
+    block.textAlign === 'center'
+      ? 'justify-center'
+      : block.textAlign === 'right'
+      ? 'justify-end'
+      : 'justify-start';
+
   return (
     <div
-      onClick={() => editable && setEditing(true)}
-      className={`flex items-baseline gap-2.5 pt-1 ${editable ? 'cursor-text rounded hover:bg-slate-50' : ''}`}
+      onClick={() => {
+        onSelectBlock?.(block.id);
+        if (editable) setEditing(true);
+      }}
+      style={blockTextStyle(block)}
+      className={`flex items-baseline gap-2.5 pt-1 ${justifyAlign} ${
+        block.bgColor ? 'rounded px-2 py-1' : ''
+      } ${editable ? 'cursor-text rounded hover:bg-slate-50/70' : ''}`}
       title={editable ? 'Klicken zum Bearbeiten' : undefined}
     >
       {block.badge && (
@@ -190,7 +354,9 @@ const HeadingEditor: React.FC<{
           {block.badge}
         </span>
       )}
-      <span className={`${sizeClass} leading-snug text-[#18202C]`}>{block.text}</span>
+      <span className={`${sizeClass} leading-snug`} style={{ color: block.textColor ?? '#18202C' }}>
+        <FormattedInline text={block.text} />
+      </span>
     </div>
   );
 };
@@ -198,8 +364,10 @@ const HeadingEditor: React.FC<{
 const InfoBoxEditor: React.FC<{
   block: InfoBoxBlock;
   editable: boolean;
+  onSelectBlock?: (id: string) => void;
+  onRegisterInput?: BlockRendererProps['onRegisterInput'];
   onChange: (b: InfoBoxBlock) => void;
-}> = ({ block, editable, onChange }) => {
+}> = ({ block, editable, onSelectBlock, onRegisterInput, onChange }) => {
   const [editing, setEditing] = useState(false);
   const style = INFO_BOX_STYLES[block.variant] ?? INFO_BOX_STYLES.hinweis;
 
@@ -220,6 +388,7 @@ const InfoBoxEditor: React.FC<{
           <input
             type="text"
             value={block.title}
+            {...makeInputBindProps(onRegisterInput, (val) => onChange({ ...block, title: val }))}
             onChange={(e) => onChange({ ...block, title: e.target.value })}
             placeholder="Titel"
             className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
@@ -236,6 +405,7 @@ const InfoBoxEditor: React.FC<{
           rows={3}
           autoFocus
           value={block.content}
+          {...makeInputBindProps(onRegisterInput, (val) => onChange({ ...block, content: val }))}
           onChange={(e) => onChange({ ...block, content: e.target.value })}
           className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm leading-relaxed focus:border-[#1D4E89] focus:outline-none"
         />
@@ -245,14 +415,31 @@ const InfoBoxEditor: React.FC<{
 
   return (
     <div
-      onClick={() => editable && setEditing(true)}
-      className={`rounded-lg border px-4 py-3 ${style.container} ${editable ? 'cursor-text' : ''}`}
+      onClick={() => {
+        onSelectBlock?.(block.id);
+        if (editable) setEditing(true);
+      }}
+      style={{
+        ...blockTextStyle(block),
+        minHeight: block.minHeightPx ? `${block.minHeightPx}px` : undefined,
+      }}
+      className={`flex flex-col rounded-lg border px-4 py-3 ${verticalAlignFlex(
+        block.verticalAlign
+      )} ${style.container} ${editable ? 'cursor-text' : ''}`}
       title={editable ? 'Klicken zum Bearbeiten' : undefined}
     >
       <div className={`mb-1 text-[0.88em] font-bold tracking-tight ${style.title}`}>
-        {block.title || style.label}
+        <FormattedInline text={block.title || style.label} />
       </div>
-      <FormattedMultiline text={block.content} className="text-[0.94em] leading-relaxed text-[#18202C]" />
+      <FormattedMultiline
+        text={block.content}
+        className="text-[0.94em] leading-relaxed"
+        onToggleChecklistLine={
+          editable
+            ? (idx) => onChange({ ...block, content: toggleChecklistLineInText(block.content, idx) })
+            : undefined
+        }
+      />
     </div>
   );
 };
@@ -260,8 +447,10 @@ const InfoBoxEditor: React.FC<{
 const TextEditor: React.FC<{
   block: WorksheetBlock & { type: 'text' };
   editable: boolean;
+  onSelectBlock?: (id: string) => void;
+  onRegisterInput?: BlockRendererProps['onRegisterInput'];
   onChange: (b: WorksheetBlock & { type: 'text' }) => void;
-}> = ({ block, editable, onChange }) => {
+}> = ({ block, editable, onSelectBlock, onRegisterInput, onChange }) => {
   const [editing, setEditing] = useState(false);
 
   if (editing && editable) {
@@ -271,11 +460,12 @@ const TextEditor: React.FC<{
           rows={4}
           autoFocus
           value={block.content}
+          {...makeInputBindProps(onRegisterInput, (val) => onChange({ ...block, content: val }))}
           onChange={(e) => onChange({ ...block, content: e.target.value })}
           className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm leading-relaxed focus:border-[#1D4E89] focus:outline-none"
         />
         <div className="flex items-center justify-between text-[11px] text-slate-500">
-          <span>Unterstützt **fett** und *kursiv*</span>
+          <span>Markiere Text und nutze die Formatierungsleiste oben</span>
           <button
             type="button"
             onClick={() => setEditing(false)}
@@ -290,11 +480,29 @@ const TextEditor: React.FC<{
 
   return (
     <div
-      onClick={() => editable && setEditing(true)}
-      className={`text-[1em] leading-relaxed text-[#18202C] ${editable ? 'cursor-text rounded p-1 -m-1 hover:bg-slate-50' : ''}`}
+      onClick={() => {
+        onSelectBlock?.(block.id);
+        if (editable) setEditing(true);
+      }}
+      style={{
+        ...blockTextStyle(block),
+        minHeight: block.minHeightPx ? `${block.minHeightPx}px` : undefined,
+      }}
+      className={`flex flex-col text-[1em] leading-relaxed ${verticalAlignFlex(
+        block.verticalAlign
+      )} ${block.bgColor ? 'rounded-md px-3 py-2' : ''} ${
+        editable ? 'cursor-text rounded p-1 -m-1 hover:bg-slate-50/70' : ''
+      }`}
       title={editable ? 'Klicken zum Bearbeiten' : undefined}
     >
-      <FormattedMultiline text={block.content} />
+      <FormattedMultiline
+        text={block.content}
+        onToggleChecklistLine={
+          editable
+            ? (idx) => onChange({ ...block, content: toggleChecklistLineInText(block.content, idx) })
+            : undefined
+        }
+      />
     </div>
   );
 };
@@ -303,8 +511,10 @@ const FillInTheBlankEditor: React.FC<{
   block: FillInTheBlankBlock;
   mode: WorksheetViewMode;
   editable: boolean;
+  onSelectBlock?: (id: string) => void;
+  onRegisterInput?: BlockRendererProps['onRegisterInput'];
   onChange: (b: FillInTheBlankBlock) => void;
-}> = ({ block, mode, editable, onChange }) => {
+}> = ({ block, mode, editable, onSelectBlock, onRegisterInput, onChange }) => {
   const [editing, setEditing] = useState(false);
   const blanks = extractBlanks(block.text);
   const wordBank = seededShuffle(blanks, block.id);
@@ -337,6 +547,7 @@ const FillInTheBlankEditor: React.FC<{
         <input
           type="text"
           value={block.instruction ?? ''}
+          {...makeInputBindProps(onRegisterInput, (val) => onChange({ ...block, instruction: val }))}
           onChange={(e) => onChange({ ...block, instruction: e.target.value })}
           placeholder="Optionale Aufgabenstellung"
           className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -345,6 +556,7 @@ const FillInTheBlankEditor: React.FC<{
           rows={4}
           autoFocus
           value={block.text}
+          {...makeInputBindProps(onRegisterInput, (val) => onChange({ ...block, text: val }))}
           onChange={(e) => onChange({ ...block, text: e.target.value })}
           className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs leading-relaxed focus:border-[#1D4E89] focus:outline-none"
         />
@@ -390,12 +602,18 @@ const FillInTheBlankEditor: React.FC<{
 
   return (
     <div
-      onClick={() => editable && setEditing(true)}
-      className={`space-y-2.5 ${editable ? 'cursor-text rounded p-1 -m-1 hover:bg-slate-50' : ''}`}
+      onClick={() => {
+        onSelectBlock?.(block.id);
+        if (editable) setEditing(true);
+      }}
+      style={blockTextStyle(block)}
+      className={`space-y-2.5 ${editable ? 'cursor-text rounded p-1 -m-1 hover:bg-slate-50/70' : ''}`}
       title={editable ? 'Klicken zum Bearbeiten der [[Lücken]]' : undefined}
     >
       {block.instruction && (
-        <p className="text-[0.96em] font-medium text-[#18202C]">{block.instruction}</p>
+        <p className="text-[0.96em] font-medium">
+          <FormattedInline text={block.instruction} />
+        </p>
       )}
       {block.showWordBank && blanks.length > 0 && mode === 'student' && (
         <div className="rounded-md border border-slate-300 bg-[#F1F5F9] px-3 py-2 text-[0.88em] text-[#18202C]">
@@ -403,9 +621,7 @@ const FillInTheBlankEditor: React.FC<{
           <span>{wordBank.join('  ·  ')}</span>
         </div>
       )}
-      <div className="text-[0.98em] text-[#18202C]">
-        {block.text.split('\n').map(renderLine)}
-      </div>
+      <div className="text-[0.98em]">{block.text.split('\n').map(renderLine)}</div>
     </div>
   );
 };
@@ -414,8 +630,10 @@ const MultipleChoiceEditor: React.FC<{
   block: MultipleChoiceBlock;
   mode: WorksheetViewMode;
   editable: boolean;
+  onSelectBlock?: (id: string) => void;
+  onRegisterInput?: BlockRendererProps['onRegisterInput'];
   onChange: (b: MultipleChoiceBlock) => void;
-}> = ({ block, mode, editable, onChange }) => {
+}> = ({ block, mode, editable, onSelectBlock, onRegisterInput, onChange }) => {
   const [editing, setEditing] = useState(false);
 
   if (editing && editable) {
@@ -434,6 +652,7 @@ const MultipleChoiceEditor: React.FC<{
         <input
           type="text"
           value={block.question}
+          {...makeInputBindProps(onRegisterInput, (val) => onChange({ ...block, question: val }))}
           onChange={(e) => onChange({ ...block, question: e.target.value })}
           className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium"
         />
@@ -458,6 +677,14 @@ const MultipleChoiceEditor: React.FC<{
               <input
                 type="text"
                 value={opt.text}
+                {...makeInputBindProps(onRegisterInput, (val) =>
+                  onChange({
+                    ...block,
+                    options: block.options.map((o) =>
+                      o.id === opt.id ? { ...o, text: val } : o
+                    ),
+                  })
+                )}
                 onChange={(e) =>
                   onChange({
                     ...block,
@@ -505,11 +732,17 @@ const MultipleChoiceEditor: React.FC<{
 
   return (
     <div
-      onClick={() => editable && setEditing(true)}
-      className={`space-y-2 ${editable ? 'cursor-pointer rounded p-1 -m-1 hover:bg-slate-50' : ''}`}
+      onClick={() => {
+        onSelectBlock?.(block.id);
+        if (editable) setEditing(true);
+      }}
+      style={blockTextStyle(block)}
+      className={`space-y-2 ${editable ? 'cursor-pointer rounded p-1 -m-1 hover:bg-slate-50/70' : ''}`}
       title={editable ? 'Klicken zum Bearbeiten' : undefined}
     >
-      <p className="text-[0.98em] font-semibold text-[#18202C]">{block.question}</p>
+      <p className="text-[0.98em] font-semibold">
+        <FormattedInline text={block.question} />
+      </p>
       <ul className="space-y-1.5 pl-1">
         {block.options.map((opt) => {
           const checked = mode === 'solution' && opt.isCorrect;
@@ -524,8 +757,8 @@ const MultipleChoiceEditor: React.FC<{
               >
                 {checked ? '✓' : ''}
               </span>
-              <span className={checked ? 'font-semibold text-[#0F766E]' : 'text-[#18202C]'}>
-                {opt.text}
+              <span className={checked ? 'font-semibold text-[#0F766E]' : ''}>
+                <FormattedInline text={opt.text} />
               </span>
             </li>
           );
@@ -539,8 +772,9 @@ const MatchingEditor: React.FC<{
   block: MatchingBlock;
   mode: WorksheetViewMode;
   editable: boolean;
+  onSelectBlock?: (id: string) => void;
   onChange: (b: MatchingBlock) => void;
-}> = ({ block, mode, editable, onChange }) => {
+}> = ({ block, mode, editable, onSelectBlock, onChange }) => {
   const [editing, setEditing] = useState(false);
 
   const rightEntries = block.pairs.map((p, idx) => ({
@@ -639,12 +873,18 @@ const MatchingEditor: React.FC<{
 
   return (
     <div
-      onClick={() => editable && setEditing(true)}
-      className={`space-y-2 ${editable ? 'cursor-pointer rounded p-1 -m-1 hover:bg-slate-50' : ''}`}
+      onClick={() => {
+        onSelectBlock?.(block.id);
+        if (editable) setEditing(true);
+      }}
+      style={blockTextStyle(block)}
+      className={`space-y-2 ${editable ? 'cursor-pointer rounded p-1 -m-1 hover:bg-slate-50/70' : ''}`}
       title={editable ? 'Klicken zum Bearbeiten' : undefined}
     >
       {block.instruction && (
-        <p className="text-[0.96em] font-medium text-[#18202C]">{block.instruction}</p>
+        <p className="text-[0.96em] font-medium">
+          <FormattedInline text={block.instruction} />
+        </p>
       )}
       <table className="w-full border-collapse text-[0.92em]">
         <thead>
@@ -694,8 +934,10 @@ const WritingLinesEditor: React.FC<{
   block: WritingLinesBlock;
   mode: WorksheetViewMode;
   editable: boolean;
+  onSelectBlock?: (id: string) => void;
+  onRegisterInput?: BlockRendererProps['onRegisterInput'];
   onChange: (b: WritingLinesBlock) => void;
-}> = ({ block, mode, editable, onChange }) => {
+}> = ({ block, mode, editable, onSelectBlock, onRegisterInput, onChange }) => {
   const [editing, setEditing] = useState(false);
 
   if (editing && editable) {
@@ -716,10 +958,13 @@ const WritingLinesEditor: React.FC<{
             <input
               type="number"
               min={1}
-              max={20}
+              max={28}
               value={block.lineCount}
               onChange={(e) =>
-                onChange({ ...block, lineCount: Math.max(1, Math.min(20, Number(e.target.value) || 4)) })
+                onChange({
+                  ...block,
+                  lineCount: Math.max(1, Math.min(28, Number(e.target.value) || 4)),
+                })
               }
               className="w-16 rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
             />
@@ -735,6 +980,7 @@ const WritingLinesEditor: React.FC<{
         <input
           type="text"
           value={block.instruction}
+          {...makeInputBindProps(onRegisterInput, (val) => onChange({ ...block, instruction: val }))}
           onChange={(e) => onChange({ ...block, instruction: e.target.value })}
           placeholder="Aufgabenstellung"
           className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
@@ -742,6 +988,9 @@ const WritingLinesEditor: React.FC<{
         <textarea
           rows={2}
           value={block.sampleSolution ?? ''}
+          {...makeInputBindProps(onRegisterInput, (val) =>
+            onChange({ ...block, sampleSolution: val })
+          )}
           onChange={(e) => onChange({ ...block, sampleSolution: e.target.value })}
           placeholder="Optionale Musterlösung (nur im Lösungsblatt sichtbar)"
           className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -752,11 +1001,15 @@ const WritingLinesEditor: React.FC<{
 
   return (
     <div
-      onClick={() => editable && setEditing(true)}
-      className={`space-y-2 ${editable ? 'cursor-text rounded p-1 -m-1 hover:bg-slate-50' : ''}`}
+      onClick={() => {
+        onSelectBlock?.(block.id);
+        if (editable) setEditing(true);
+      }}
+      style={blockTextStyle(block)}
+      className={`space-y-2 ${editable ? 'cursor-text rounded p-1 -m-1 hover:bg-slate-50/70' : ''}`}
       title={editable ? 'Klicken zum Bearbeiten' : undefined}
     >
-      <p className="text-[0.96em] font-medium text-[#18202C]">
+      <p className="text-[0.96em] font-medium">
         <FormattedInline text={block.instruction} />
       </p>
       {mode === 'solution' && block.sampleSolution ? (
@@ -785,12 +1038,79 @@ const WritingLinesEditor: React.FC<{
   );
 };
 
+interface CellCoord {
+  r: number;
+  c: number;
+}
+
 const TableEditor: React.FC<{
   block: TableBlock;
   editable: boolean;
+  onSelectBlock?: (id: string) => void;
+  onRegisterInput?: BlockRendererProps['onRegisterInput'];
   onChange: (b: TableBlock) => void;
-}> = ({ block, editable, onChange }) => {
-  const [editing, setEditing] = useState(false);
+}> = ({ block, editable, onSelectBlock, onRegisterInput, onChange }) => {
+  const [showAddBar, setShowAddBar] = useState(false);
+  const [selStart, setSelStart] = useState<CellCoord | null>(null);
+  const [selEnd, setSelEnd] = useState<CellCoord | null>(null);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const stop = () => setIsSelecting(false);
+    window.addEventListener('mouseup', stop);
+    return () => window.removeEventListener('mouseup', stop);
+  }, []);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [contextMenu]);
+
+  const getBounds = () => {
+    if (!selStart || !selEnd) return null;
+    return {
+      rMin: Math.min(selStart.r, selEnd.r),
+      rMax: Math.max(selStart.r, selEnd.r),
+      cMin: Math.min(selStart.c, selEnd.c),
+      cMax: Math.max(selStart.c, selEnd.c),
+    };
+  };
+
+  const bounds = getBounds();
+  const isCellSelected = (r: number, c: number) =>
+    bounds !== null &&
+    r >= bounds.rMin &&
+    r <= bounds.rMax &&
+    c >= bounds.cMin &&
+    c <= bounds.cMax;
+
+  const selectedRowCount = bounds ? bounds.rMax - bounds.rMin + 1 : 0;
+  const selectedColCount = bounds ? bounds.cMax - bounds.cMin + 1 : 0;
+
+  const remapStyles = (
+    oldStyles: Record<string, TableCellStyle> | undefined,
+    rowMap: (r: number) => number | null,
+    colMap: (c: number) => number | null
+  ): Record<string, TableCellStyle> => {
+    const next: Record<string, TableCellStyle> = {};
+    if (!oldStyles) return next;
+    for (const [key, val] of Object.entries(oldStyles)) {
+      const [rStr, cStr] = key.split(':');
+      const r = rowMap(Number(rStr));
+      const c = colMap(Number(cStr));
+      if (r !== null && c !== null) {
+        next[`${r}:${c}`] = val;
+      }
+    }
+    return next;
+  };
 
   const updateCell = (rIdx: number, cIdx: number, value: string) => {
     const nextRows = block.rows.map((row, r) =>
@@ -799,34 +1119,117 @@ const TableEditor: React.FC<{
     onChange({ ...block, rows: nextRows });
   };
 
-  const addRow = () => {
+  const addRowAt = (insertIdx: number) => {
     const cols = block.rows[0]?.length ?? 2;
-    onChange({ ...block, rows: [...block.rows, Array(cols).fill('')] });
+    const nextRows = [...block.rows];
+    nextRows.splice(insertIdx, 0, Array(cols).fill(''));
+    const nextStyles = remapStyles(
+      block.cellStyles,
+      (r) => (r >= insertIdx ? r + 1 : r),
+      (c) => c
+    );
+    onChange({ ...block, rows: nextRows, cellStyles: nextStyles });
+    setContextMenu(null);
   };
 
-  const removeLastRow = () => {
-    if (block.rows.length <= 1) return;
-    onChange({ ...block, rows: block.rows.slice(0, -1) });
+  const deleteSelectedRows = () => {
+    if (!bounds) return;
+    const remaining = block.rows.length - selectedRowCount;
+    if (remaining < 1) return;
+    const nextRows = block.rows.filter((_, r) => r < bounds.rMin || r > bounds.rMax);
+    const nextStyles = remapStyles(
+      block.cellStyles,
+      (r) => {
+        if (r >= bounds.rMin && r <= bounds.rMax) return null;
+        return r > bounds.rMax ? r - selectedRowCount : r;
+      },
+      (c) => c
+    );
+    onChange({ ...block, rows: nextRows, cellStyles: nextStyles });
+    setSelStart(null);
+    setSelEnd(null);
+    setContextMenu(null);
   };
 
-  const addColumn = () => {
-    onChange({ ...block, rows: block.rows.map((row, idx) => [...row, idx === 0 ? 'Spalte' : '']) });
+  const addColAt = (insertIdx: number) => {
+    const nextRows = block.rows.map((row, rIdx) => {
+      const next = [...row];
+      next.splice(insertIdx, 0, block.hasHeaderRow && rIdx === 0 ? 'Spalte' : '');
+      return next;
+    });
+    const nextStyles = remapStyles(
+      block.cellStyles,
+      (r) => r,
+      (c) => (c >= insertIdx ? c + 1 : c)
+    );
+    onChange({ ...block, rows: nextRows, cellStyles: nextStyles });
+    setContextMenu(null);
   };
 
-  const removeLastColumn = () => {
-    if ((block.rows[0]?.length ?? 0) <= 1) return;
-    onChange({ ...block, rows: block.rows.map((row) => row.slice(0, -1)) });
+  const deleteSelectedCols = () => {
+    if (!bounds) return;
+    const colCount = block.rows[0]?.length ?? 0;
+    if (colCount - selectedColCount < 1) return;
+    const nextRows = block.rows.map((row) =>
+      row.filter((_, c) => c < bounds.cMin || c > bounds.cMax)
+    );
+    const nextStyles = remapStyles(
+      block.cellStyles,
+      (r) => r,
+      (c) => {
+        if (c >= bounds.cMin && c <= bounds.cMax) return null;
+        return c > bounds.cMax ? c - selectedColCount : c;
+      }
+    );
+    onChange({ ...block, rows: nextRows, cellStyles: nextStyles });
+    setSelStart(null);
+    setSelEnd(null);
+    setContextMenu(null);
+  };
+
+  const clearSelectedCells = () => {
+    if (!bounds) return;
+    const nextRows = block.rows.map((row, r) =>
+      row.map((cell, c) => (isCellSelected(r, c) ? '' : cell))
+    );
+    onChange({ ...block, rows: nextRows });
+    setContextMenu(null);
+  };
+
+  const patchSelectedCellStyles = (patch: Partial<TableCellStyle>) => {
+    if (!bounds) return;
+    const nextStyles: Record<string, TableCellStyle> = { ...(block.cellStyles ?? {}) };
+    for (let r = bounds.rMin; r <= bounds.rMax; r++) {
+      for (let c = bounds.cMin; c <= bounds.cMax; c++) {
+        const key = `${r}:${c}`;
+        nextStyles[key] = { ...(nextStyles[key] ?? {}), ...patch };
+      }
+    }
+    onChange({ ...block, cellStyles: nextStyles });
+  };
+
+  const toggleBoldSelectedCells = () => {
+    if (!bounds) return;
+    const firstKey = `${bounds.rMin}:${bounds.cMin}`;
+    const currentlyBold = Boolean(block.cellStyles?.[firstKey]?.bold);
+    patchSelectedCellStyles({ bold: !currentlyBold });
+    setContextMenu(null);
   };
 
   const cellPadY = block.cellPaddingY ?? 6;
+  const colCount = block.rows[0]?.length ?? 1;
 
   return (
     <div
-      className="space-y-2"
-      onFocus={() => setEditing(true)}
+      className="relative space-y-1.5"
+      onClick={() => onSelectBlock?.(block.id)}
+      onFocus={() => {
+        setShowAddBar(true);
+        onSelectBlock?.(block.id);
+      }}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-          setEditing(false);
+          setShowAddBar(false);
         }
       }}
     >
@@ -839,27 +1242,84 @@ const TableEditor: React.FC<{
                 {row.map((cell, cIdx) => {
                   const CellTag = isHeader ? 'th' : 'td';
                   const rowPadY = isHeader ? Math.min(cellPadY, 10) : cellPadY;
+                  const cStyle = block.cellStyles?.[`${rIdx}:${cIdx}`];
+                  const selected = editable && isCellSelected(rIdx, cIdx);
+                  const hAlign: TextAlign = cStyle?.align ?? block.textAlign ?? 'left';
+                  const vAlign: VerticalAlign =
+                    cStyle?.verticalAlign ?? block.verticalAlign ?? 'top';
+                  const bgColor = cStyle?.bgColor || undefined;
+                  const textColor = cStyle?.textColor || block.textColor || '#18202C';
+                  const isBold = cStyle?.bold ?? isHeader;
+
                   return (
                     <CellTag
                       key={cIdx}
-                      className={`border border-slate-400 p-0 text-left align-top ${isHeader ? 'font-semibold' : ''}`}
+                      onMouseDown={(e) => {
+                        if (!editable || e.button !== 0) return;
+                        onSelectBlock?.(block.id);
+                        if (e.shiftKey && selStart) {
+                          setSelEnd({ r: rIdx, c: cIdx });
+                        } else {
+                          setSelStart({ r: rIdx, c: cIdx });
+                          setSelEnd({ r: rIdx, c: cIdx });
+                          setIsSelecting(true);
+                        }
+                      }}
+                      onMouseEnter={() => {
+                        if (editable && isSelecting) {
+                          setSelEnd({ r: rIdx, c: cIdx });
+                        }
+                      }}
+                      onContextMenu={(e) => {
+                        if (!editable) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onSelectBlock?.(block.id);
+                        if (!isCellSelected(rIdx, cIdx)) {
+                          setSelStart({ r: rIdx, c: cIdx });
+                          setSelEnd({ r: rIdx, c: cIdx });
+                        }
+                        setContextMenu({ x: e.clientX, y: e.clientY });
+                      }}
+                      style={{
+                        backgroundColor: selected ? '#DBEAFE' : bgColor,
+                        verticalAlign: verticalAlignCss(vAlign),
+                      }}
+                      className={`border p-0 transition-colors ${
+                        selected
+                          ? 'border-[#1D4E89] ring-1 ring-inset ring-[#1D4E89]/60'
+                          : 'border-slate-400'
+                      }`}
                     >
                       {editable ? (
                         <input
                           type="text"
                           value={cell}
+                          {...makeInputBindProps(onRegisterInput, (val) =>
+                            updateCell(rIdx, cIdx, val)
+                          )}
                           onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
-                          style={{ paddingTop: `${rowPadY}px`, paddingBottom: `${rowPadY}px` }}
-                          className={`w-full bg-transparent px-2.5 text-[1em] focus:bg-[#EFF6FF] focus:outline-none ${
-                            isHeader ? 'font-semibold text-[#18202C]' : 'text-[#18202C]'
-                          }`}
+                          style={{
+                            paddingTop: `${rowPadY}px`,
+                            paddingBottom: `${rowPadY}px`,
+                            textAlign: hAlign,
+                            color: textColor,
+                            fontWeight: isBold ? 600 : 400,
+                          }}
+                          className="w-full bg-transparent px-2.5 text-[1em] focus:bg-[#EFF6FF]/60 focus:outline-none"
                         />
                       ) : (
                         <div
-                          style={{ paddingTop: `${rowPadY}px`, paddingBottom: `${rowPadY}px` }}
+                          style={{
+                            paddingTop: `${rowPadY}px`,
+                            paddingBottom: `${rowPadY}px`,
+                            textAlign: hAlign,
+                            color: textColor,
+                            fontWeight: isBold ? 600 : 400,
+                          }}
                           className="min-h-[28px] px-2.5"
                         >
-                          {cell}
+                          <FormattedInline text={cell} />
                         </div>
                       )}
                     </CellTag>
@@ -871,43 +1331,212 @@ const TableEditor: React.FC<{
         </tbody>
       </table>
 
-      {editable && editing && (
+      {/* Keep simple + Zeile / + Spalte buttons (no cluttered − buttons) */}
+      {editable && (showAddBar || bounds !== null) && (
         <div className="no-print flex flex-wrap items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]">
           <button
             type="button"
-            onClick={addRow}
-            className="rounded border border-slate-300 bg-white px-2 py-0.5 hover:border-[#1D4E89]"
+            onClick={() => addRowAt(block.rows.length)}
+            className="rounded border border-slate-300 bg-white px-2 py-0.5 font-medium text-slate-700 hover:border-[#1D4E89] hover:text-[#1D4E89]"
           >
             + Zeile
           </button>
           <button
             type="button"
-            onClick={removeLastRow}
-            className="rounded border border-slate-300 bg-white px-2 py-0.5 hover:border-red-400"
-          >
-            − Zeile
-          </button>
-          <button
-            type="button"
-            onClick={addColumn}
-            className="rounded border border-slate-300 bg-white px-2 py-0.5 hover:border-[#1D4E89]"
+            onClick={() => addColAt(colCount)}
+            className="rounded border border-slate-300 bg-white px-2 py-0.5 font-medium text-slate-700 hover:border-[#1D4E89] hover:text-[#1D4E89]"
           >
             + Spalte
           </button>
-          <button
-            type="button"
-            onClick={removeLastColumn}
-            className="rounded border border-slate-300 bg-white px-2 py-0.5 hover:border-red-400"
-          >
-            − Spalte
-          </button>
-          <label className="ml-auto flex items-center gap-1 text-slate-600">
+          <span className="text-[10px] text-slate-500">
+            Zellen markieren + Rechtsklick für Optionen
+          </span>
+          <label className="ml-auto flex cursor-pointer items-center gap-1 text-slate-600">
             <input
               type="checkbox"
               checked={block.hasHeaderRow}
               onChange={(e) => onChange({ ...block, hasHeaderRow: e.target.checked })}
             />
             <span>Kopfzeile</span>
+          </label>
+        </div>
+      )}
+
+      {/* Right-click context menu */}
+      {contextMenu && bounds && (
+        <div
+          style={{
+            position: 'fixed',
+            top: Math.min(contextMenu.y, window.innerHeight - 360),
+            left: Math.min(contextMenu.x, window.innerWidth - 240),
+          }}
+          onClick={(e) => e.stopPropagation()}
+          className="no-print z-[100] w-56 rounded-xl border border-slate-200 bg-white p-1.5 font-sans text-xs text-slate-800 shadow-2xl"
+        >
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Auswahl: {selectedRowCount} Z. × {selectedColCount} Sp.
+          </div>
+
+          <button
+            type="button"
+            onClick={() => addRowAt(bounds.rMin)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-slate-100"
+          >
+            <ArrowUpToLine className="h-3.5 w-3.5 text-slate-500" />
+            <span>Zeile darüber einfügen</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => addRowAt(bounds.rMax + 1)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-slate-100"
+          >
+            <ArrowDownToLine className="h-3.5 w-3.5 text-slate-500" />
+            <span>Zeile darunter einfügen</span>
+          </button>
+          <button
+            type="button"
+            disabled={block.rows.length - selectedRowCount < 1}
+            onClick={deleteSelectedRows}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-red-700 hover:bg-red-50 disabled:opacity-35"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>
+              {selectedRowCount > 1
+                ? `${selectedRowCount} markierte Zeilen löschen`
+                : 'Markierte Zeile löschen'}
+            </span>
+          </button>
+
+          <div className="my-1 h-px bg-slate-100" />
+
+          <button
+            type="button"
+            onClick={() => addColAt(bounds.cMin)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-slate-100"
+          >
+            <ArrowLeftToLine className="h-3.5 w-3.5 text-slate-500" />
+            <span>Spalte links einfügen</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => addColAt(bounds.cMax + 1)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-slate-100"
+          >
+            <ArrowRightToLine className="h-3.5 w-3.5 text-slate-500" />
+            <span>Spalte rechts einfügen</span>
+          </button>
+          <button
+            type="button"
+            disabled={colCount - selectedColCount < 1}
+            onClick={deleteSelectedCols}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-red-700 hover:bg-red-50 disabled:opacity-35"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>
+              {selectedColCount > 1
+                ? `${selectedColCount} markierte Spalten löschen`
+                : 'Markierte Spalte löschen'}
+            </span>
+          </button>
+
+          <div className="my-1 h-px bg-slate-100" />
+
+          <button
+            type="button"
+            onClick={clearSelectedCells}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-slate-100"
+          >
+            <Eraser className="h-3.5 w-3.5 text-slate-500" />
+            <span>Zelleninhalt leeren</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleBoldSelectedCells}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-slate-100"
+          >
+            <Bold className="h-3.5 w-3.5 text-slate-500" />
+            <span>Fett umschalten</span>
+          </button>
+
+          {/* Alignment buttons row */}
+          <div className="mt-1 flex items-center justify-between gap-1 px-2 py-1">
+            <div className="flex items-center gap-0.5">
+              {(
+                [
+                  ['left', AlignLeft],
+                  ['center', AlignCenter],
+                  ['right', AlignRight],
+                ] as [TextAlign, typeof AlignLeft][]
+              ).map(([al, Icon]) => (
+                <button
+                  key={al}
+                  type="button"
+                  onClick={() => {
+                    patchSelectedCellStyles({ align: al });
+                    setContextMenu(null);
+                  }}
+                  title={`Ausrichtung: ${al}`}
+                  className="rounded p-1 hover:bg-slate-100"
+                >
+                  <Icon className="h-3.5 w-3.5 text-slate-600" />
+                </button>
+              ))}
+            </div>
+            <div className="h-3.5 w-px bg-slate-200" />
+            <div className="flex items-center gap-0.5">
+              {(
+                [
+                  ['top', AlignVerticalJustifyStart],
+                  ['middle', AlignVerticalJustifyCenter],
+                  ['bottom', AlignVerticalJustifyEnd],
+                ] as [VerticalAlign, typeof AlignVerticalJustifyStart][]
+              ).map(([va, Icon]) => (
+                <button
+                  key={va}
+                  type="button"
+                  onClick={() => {
+                    patchSelectedCellStyles({ verticalAlign: va });
+                    setContextMenu(null);
+                  }}
+                  title={`Vertikal: ${va}`}
+                  className="rounded p-1 hover:bg-slate-100"
+                >
+                  <Icon className="h-3.5 w-3.5 text-slate-600" />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Cell background colors */}
+          <div className="flex items-center gap-1.5 px-2 py-1.5">
+            {CELL_BG_COLORS.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                title={`Hintergrund: ${c.label}`}
+                onClick={() => {
+                  patchSelectedCellStyles({ bgColor: c.value });
+                  setContextMenu(null);
+                }}
+                className="flex h-5 w-5 items-center justify-center rounded border border-slate-300 text-[10px] text-slate-500 hover:scale-110"
+                style={{ backgroundColor: c.value || '#FFFFFF' }}
+              >
+                {!c.value ? '×' : ''}
+              </button>
+            ))}
+          </div>
+
+          <div className="my-1 h-px bg-slate-100" />
+          <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-slate-100">
+            <input
+              type="checkbox"
+              checked={block.hasHeaderRow}
+              onChange={(e) => {
+                onChange({ ...block, hasHeaderRow: e.target.checked });
+                setContextMenu(null);
+              }}
+            />
+            <span>Erste Zeile als Kopfzeile</span>
           </label>
         </div>
       )}
@@ -918,10 +1547,14 @@ const TableEditor: React.FC<{
 const ImageEditor: React.FC<{
   block: ImageBlock;
   editable: boolean;
+  isSelected: boolean;
+  zoom: number;
+  onSelectBlock?: (id: string) => void;
   onChange: (b: ImageBlock) => void;
-}> = ({ block, editable, onChange }) => {
+}> = ({ block, editable, isSelected, zoom, onSelectBlock, onChange }) => {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [showControls, setShowControls] = useState(false);
+  const figureRef = useRef<HTMLElement>(null);
+  const [resizingSize, setResizingSize] = useState<number | null>(null);
 
   const handleUpload = async (file: File) => {
     try {
@@ -932,16 +1565,46 @@ const ImageEditor: React.FC<{
     }
   };
 
-  const alignClass =
-    block.alignment === 'left'
-      ? 'items-start'
-      : block.alignment === 'right'
-      ? 'items-end'
-      : 'items-center';
+  const startCornerResize = (
+    e: React.PointerEvent<HTMLDivElement>,
+    direction: 'left' | 'right'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const scale = Math.max(0.5, zoom / 100);
+    const parentWidth =
+      figureRef.current?.parentElement?.getBoundingClientRect().width || 600;
+    const normalizedParentWidth = parentWidth / scale;
+    const initialPx = (block.size / 100) * normalizedParentWidth;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / scale;
+      const adjusted = direction === 'right' ? dx : -dx;
+      const nextPx = initialPx + adjusted;
+      const nextPct = Math.max(15, Math.min(100, Math.round((nextPx / normalizedParentWidth) * 100)));
+      setResizingSize(nextPct);
+      onChange({ ...block, size: nextPct });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setResizingSize(null);
+      document.body.style.cursor = '';
+    };
+
+    document.body.style.cursor = direction === 'right' ? 'nwse-resize' : 'nesw-resize';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   if (!block.src) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-center">
+      <div
+        onClick={() => onSelectBlock?.(block.id)}
+        className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-center"
+      >
         <input
           ref={fileRef}
           type="file"
@@ -970,20 +1633,78 @@ const ImageEditor: React.FC<{
     );
   }
 
+  const wrapMode = block.wrapMode ?? 'block';
+  const alignClass =
+    wrapMode !== 'block'
+      ? ''
+      : block.alignment === 'left'
+      ? 'items-start'
+      : block.alignment === 'right'
+      ? 'items-end'
+      : 'items-center';
+
+  // When floated, the outer wrapper in WorksheetStudio handles float positioning,
+  // so inside ImageEditor the figure simply takes 100% of that floated container.
+  const figureWidth = wrapMode === 'block' ? `${block.size}%` : '100%';
+
   return (
     <div
       className={`flex flex-col ${alignClass}`}
-      onMouseEnter={() => setShowControls(true)}
-      onMouseLeave={() => setShowControls(false)}
+      onClick={(e) => {
+        if (editable) {
+          e.stopPropagation();
+          onSelectBlock?.(block.id);
+        }
+      }}
     >
-      <figure style={{ width: `${block.size}%` }} className="max-w-full">
+      <figure
+        ref={figureRef}
+        style={{ width: figureWidth }}
+        className={`relative max-w-full ${
+          editable && isSelected ? 'ring-2 ring-[#1D4E89] ring-offset-1 rounded' : ''
+        }`}
+      >
         <img
           src={block.src}
           alt={block.alt}
-          className={`h-auto w-full rounded object-contain ${
-            block.border ? 'border border-slate-300 p-1 bg-white' : ''
+          draggable={false}
+          className={`h-auto w-full rounded object-contain select-none ${
+            block.border ? 'border border-slate-300 bg-white p-1' : ''
           }`}
         />
+
+        {/* Frictionless corner drag handles (only visible when selected, ZERO blocking popups!) */}
+        {editable && isSelected && (
+          <>
+            <div
+              onPointerDown={(e) => startCornerResize(e, 'right')}
+              title="Ziehen, um Bildgröße zu ändern"
+              className="no-print absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-white bg-[#1D4E89] shadow-xs"
+            />
+            <div
+              onPointerDown={(e) => startCornerResize(e, 'left')}
+              title="Ziehen, um Bildgröße zu ändern"
+              className="no-print absolute -bottom-1.5 -left-1.5 h-3.5 w-3.5 cursor-nesw-resize rounded-full border-2 border-white bg-[#1D4E89] shadow-xs"
+            />
+            <div
+              onPointerDown={(e) => startCornerResize(e, 'right')}
+              title="Ziehen, um Bildgröße zu ändern"
+              className="no-print absolute -right-1.5 -top-1.5 h-3.5 w-3.5 cursor-nesw-resize rounded-full border-2 border-white bg-[#1D4E89] shadow-xs"
+            />
+            <div
+              onPointerDown={(e) => startCornerResize(e, 'left')}
+              title="Ziehen, um Bildgröße zu ändern"
+              className="no-print absolute -left-1.5 -top-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-white bg-[#1D4E89] shadow-xs"
+            />
+          </>
+        )}
+
+        {resizingSize !== null && (
+          <div className="no-print pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 rounded bg-[#18202C]/90 px-2 py-0.5 font-sans text-[10px] font-semibold text-white tabular-nums shadow-sm">
+            {resizingSize}%
+          </div>
+        )}
+
         {editable ? (
           <input
             type="text"
@@ -1000,58 +1721,6 @@ const ImageEditor: React.FC<{
           )
         )}
       </figure>
-
-      {editable && showControls && (
-        <div className="no-print mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] shadow-xs">
-          {([25, 50, 75, 100] as ImageSize[]).map((sz) => (
-            <button
-              key={sz}
-              type="button"
-              onClick={() => onChange({ ...block, size: sz })}
-              className={`rounded px-1.5 py-0.5 tabular-nums ${
-                Math.round(block.size) === sz
-                  ? 'bg-[#1D4E89] text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {sz}%
-            </button>
-          ))}
-          <span className="px-1 text-[10px] text-slate-400 tabular-nums">
-            ({Math.round(block.size)}%)
-          </span>
-          <span className="mx-1 h-3 w-px bg-slate-200" />
-          {(
-            [
-              ['left', AlignLeft],
-              ['center', AlignCenter],
-              ['right', AlignRight],
-            ] as [ImageAlignment, typeof AlignLeft][]
-          ).map(([al, Icon]) => (
-            <button
-              key={al}
-              type="button"
-              onClick={() => onChange({ ...block, alignment: al })}
-              className={`rounded p-1 ${
-                block.alignment === al
-                  ? 'bg-[#1D4E89] text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-            </button>
-          ))}
-          <span className="mx-1 h-3 w-px bg-slate-200" />
-          <label className="flex items-center gap-1 text-slate-600">
-            <input
-              type="checkbox"
-              checked={block.border}
-              onChange={(e) => onChange({ ...block, border: e.target.checked })}
-            />
-            <span>Rahmen</span>
-          </label>
-        </div>
-      )}
     </div>
   );
 };

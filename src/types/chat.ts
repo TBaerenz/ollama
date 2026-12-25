@@ -1,3 +1,5 @@
+import type { WorksheetDocument } from './worksheet';
+
 export interface SourceAttachment {
   id: string;
   name: string;
@@ -30,6 +32,14 @@ export interface ChatMessage {
   isWorksheetGenerating?: boolean;
   isStreaming?: boolean;
   isError?: boolean;
+  /** Snapshot before this AI update (for Undo & Diff View) */
+  previousWorksheet?: WorksheetDocument;
+  /** Snapshot produced by this AI update (for Diff View) */
+  updatedWorksheetSnapshot?: WorksheetDocument;
+  /** If set, this AI update targeted only this specific block */
+  revisedBlockId?: string;
+  /** True after user clicked Undo on this AI update */
+  aiReverted?: boolean;
 }
 
 export interface FolderItem {

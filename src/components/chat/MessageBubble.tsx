@@ -11,9 +11,11 @@ import {
   Copy,
   Check,
   FileText,
+  GitCompare,
   ImagePlus,
   Loader2,
   RotateCcw,
+  Undo2,
 } from 'lucide-react';
 import type { ChatMessage, ImageAttachment } from '../../types/chat';
 import { formatTimeDe } from '../../utils/id';
@@ -24,6 +26,8 @@ interface MessageBubbleProps {
   onOpenWorksheet: (worksheetId: string) => void;
   onRetryWorksheet?: (message: ChatMessage) => void;
   onInsertImageToWorksheet?: (image: ImageAttachment) => void;
+  onOpenDiff?: (message: ChatMessage) => void;
+  onUndoAiChange?: (message: ChatMessage) => void;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -31,6 +35,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onOpenWorksheet,
   onRetryWorksheet,
   onInsertImageToWorksheet,
+  onOpenDiff,
+  onUndoAiChange,
 }) => {
   const [copied, setCopied] = useState(false);
   const [showRawJson, setShowRawJson] = useState(false);
@@ -162,28 +168,65 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>
         )}
 
-        {/* Completed worksheet card */}
+        {/* Completed worksheet card with optional Diff / Undo controls */}
         {!message.isWorksheetGenerating && message.worksheetId && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#0F766E]/30 bg-[#0F766E]/5 px-4 py-3">
-            <div className="flex items-center gap-2.5">
-              <FileText className="h-5 w-5 shrink-0 text-[#0F766E]" />
-              <div>
-                <div className="text-sm font-semibold text-[#18202C]">
-                  Arbeitsblatt bereit
-                </div>
-                <div className="text-xs text-slate-600">
-                  Du kannst es rechts direkt bearbeiten, umsortieren oder als PDF/Word exportieren.
+          <div className="flex flex-col gap-2.5 rounded-xl border border-[#0F766E]/30 bg-[#0F766E]/5 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <FileText className="h-5 w-5 shrink-0 text-[#0F766E]" />
+                <div>
+                  <div className="text-sm font-semibold text-[#18202C]">
+                    {message.aiReverted
+                      ? 'KI-Änderung rückgängig gemacht'
+                      : message.revisedBlockId
+                      ? 'Einzelnes Element überarbeitet'
+                      : message.previousWorksheet
+                      ? 'Arbeitsblatt aktualisiert'
+                      : 'Arbeitsblatt bereit'}
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    {message.aiReverted
+                      ? 'Die vorherige Version des Arbeitsblatts wurde wiederhergestellt.'
+                      : message.revisedBlockId
+                      ? 'Nur das ausgewählte Element wurde ersetzt; alle anderen blieben unverändert.'
+                      : 'Du kannst es rechts direkt bearbeiten, umsortieren oder als PDF/Word exportieren.'}
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => onOpenWorksheet(message.worksheetId!)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#0D625B]"
+              >
+                <span>Im Studio öffnen</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenWorksheet(message.worksheetId!)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#0D625B]"
-            >
-              <span>Im Studio öffnen</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
+
+            {message.previousWorksheet && message.updatedWorksheetSnapshot && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-[#0F766E]/15 pt-2">
+                {onOpenDiff && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDiff(message)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4E89]/35 bg-white px-2.5 py-1 text-xs font-semibold text-[#1D4E89] transition-colors hover:bg-[#1D4E89]/5"
+                  >
+                    <GitCompare className="h-3.5 w-3.5" />
+                    <span>Änderungen vergleichen (Diff)</span>
+                  </button>
+                )}
+                {onUndoAiChange && !message.aiReverted && (
+                  <button
+                    type="button"
+                    onClick={() => onUndoAiChange(message)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:border-red-400 hover:text-red-700"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                    <span>Rückgängig</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 

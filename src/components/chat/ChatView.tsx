@@ -25,6 +25,8 @@ interface ChatViewProps {
   onOpenWorksheet: (worksheetId: string) => void;
   onRetryWorksheet: (message: ChatMessage) => void;
   onInsertImageToWorksheet: (image: ImageAttachment) => void;
+  onOpenDiff?: (message: ChatMessage) => void;
+  onUndoAiChange?: (message: ChatMessage) => void;
   modelSupportsVision: boolean;
   selectedModel: string;
   modelsError: string | null;
@@ -69,6 +71,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenWorksheet,
   onRetryWorksheet,
   onInsertImageToWorksheet,
+  onOpenDiff,
+  onUndoAiChange,
   modelSupportsVision,
   selectedModel,
   modelsError,
@@ -203,6 +207,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 onOpenWorksheet={onOpenWorksheet}
                 onRetryWorksheet={onRetryWorksheet}
                 onInsertImageToWorksheet={onInsertImageToWorksheet}
+                onOpenDiff={onOpenDiff}
+                onUndoAiChange={onUndoAiChange}
               />
             ))}
             <div ref={scrollEndRef} />
@@ -214,7 +220,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {reviseBlockLabel && (
         <div className="flex items-center justify-between border-t border-[#1D4E89]/20 bg-[#1D4E89]/5 px-4 py-1.5 text-xs text-[#1D4E89]">
           <span className="truncate font-medium">
-            KI-Überarbeitung aktiv für: {reviseBlockLabel}
+            Nur dieses Element wird geändert (Rest bleibt unverändert): {reviseBlockLabel}
           </span>
           {onClearReviseBlock && (
             <button
